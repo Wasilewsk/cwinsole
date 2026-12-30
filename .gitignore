@@ -1,6 +1,7 @@
 /target
 /data
-/assets
+/assets/*
+!/assets/games/
 /worker/node_modules
 /.freebuff
 *.log
