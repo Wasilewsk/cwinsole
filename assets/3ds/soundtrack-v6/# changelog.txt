@@ -1,0 +1,21 @@
+version 1
+initial version
+
+version 2
+replaced 'Find Mii II - Venture Forth 4' and 'Find Mii - Kings Theme' with errorless versions
+added the 'Jingle' keyword to Flower Town Jingles
+
+version 3
+added eShop - 2012 November
+added eShop - 2019 May
+
+Edit: 2012 November is the current eShop theme. Wrong date? No clue.
+
+version 4
+fixed typo in Nintendo Badge Arcade - Hall Theme Christmas Version
+
+version 5
+Added Jingle keyword to all monster manor jingles
+
+version 6
+Corrected all file names for Nikki's Travel Quiz to say Explanation instead of Explaination

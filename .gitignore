@@ -1,8 +1,5 @@
 /target
 /data
-/assets/*
-!/assets/games/
-!/assets/fallback/
 /worker/node_modules
 /.freebuff
 *.log
