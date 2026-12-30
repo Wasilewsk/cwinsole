@@ -73,6 +73,36 @@ fn resolve(base: &Path, p: &str) -> Option<PathBuf> {
     }
 }
 
+/// Install a plugin from the Plugin Store into the local `plugins` folder.
+pub fn install_store_plugin(root: &Path, p: &crate::cloud::StorePlugin) -> Result<String, String> {
+    if p.id.is_empty() || p.exe.is_empty() {
+        return Err("This plugin entry is not complete.".into());
+    }
+    let dir = root.join("plugins");
+    let sub = dir.join(&p.id);
+    std::fs::create_dir_all(&sub).map_err(|e| format!("Could not make the plugins folder: {}", e))?;
+    let manifest = serde_json::json!({
+        "name": format!("{} (by {})", p.title, p.author),
+        "games": [{
+            "id": p.id,
+            "title": p.title,
+            "description": format!("{} Made by {}.", p.description, p.author),
+            "exe": format!("{}/{}", p.id, p.exe),
+            "url": p.url,
+            "banner": ""
+        }]
+    });
+    let path = dir.join(format!("{}.json", p.id));
+    std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap_or_default())
+        .map_err(|e| format!("Could not save the plugin: {}", e))?;
+    Ok(format!("{} by {} is now in cwinsole Games.", p.title, p.author))
+}
+
+/// True when a plugin from the store is already in the `plugins` folder.
+pub fn store_plugin_installed(root: &Path, id: &str) -> bool {
+    root.join("plugins").join(format!("{}.json", id)).is_file()
+}
+
 /// Read every `plugins/*.json` file. Bad files are skipped.
 pub fn load_plugins(root: &Path) -> Vec<PluginGame> {
     let dir = root.join("plugins");

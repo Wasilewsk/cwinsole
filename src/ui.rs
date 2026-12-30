@@ -51,6 +51,7 @@ pub struct DrawCtx<'a> {
     pub yt_history: usize,
     pub yt_favorites_list: &'a [crate::youtube::YtVideo],
     pub yt_history_list: &'a [crate::youtube::YtVideo],
+    pub plugin_store: &'a [crate::cloud::StorePlugin],
 }
 
 impl<'a> DrawCtx<'a> {
@@ -380,8 +381,8 @@ pub fn draw_screen(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, screen: &Screen)
     match screen {
         Screen::Choose { sel } => draw_choose(c, t, *sel),
         Screen::Reset { sel } => draw_reset(c, t, *sel),
-        Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, pin, pin2, net, err } => {
-            draw_setup(c, t, ctx, &pal, *step, *lang, *region, *aspect, name, account_id, *acct, email, pass, pin, pin2, *net, err)
+        Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, user, amode, afield, abusy, pin, pin2, net, err } => {
+            draw_setup(c, t, ctx, &pal, *step, *lang, *region, *aspect, name, account_id, *acct, email, pass, user, *amode, *afield, *abusy, pin, pin2, *net, err)
         }
         Screen::Profiles { sel } => draw_profiles(c, t, ctx, &pal, *sel),
         Screen::ProfileEdit { edit, field, is_new, err } => draw_profile_edit(c, t, ctx, &pal, edit, *field, *is_new, err),
@@ -395,6 +396,9 @@ pub fn draw_screen(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, screen: &Screen)
         Screen::Shop { sel } => draw_shop(c, t, ctx, &pal, *sel),
         Screen::Popular { sel } => draw_popular(c, t, ctx, &pal, *sel),
         Screen::FreeShop { sel } => draw_free_shop(c, t, ctx, &pal, *sel),
+        Screen::PluginStore { sel, loading, err } => draw_plugin_store(c, t, ctx, &pal, *sel, *loading, err),
+        Screen::Online { sel, game, room, invites, msg, .. } => draw_online(c, t, ctx, &pal, *sel, *game, room.as_ref(), invites, msg),
+        Screen::VoiceCall { friend, status } => draw_voice_call(c, t, ctx, &pal, friend, status),
         Screen::Search { source, query, items, sel, focus, loading, error } => {
             draw_search(c, t, ctx, &pal, source, query, items, *sel, *focus, *loading, error)
         }
@@ -888,6 +892,68 @@ fn text_field(c: &mut Canvas, t: &mut Text, cx: i32, y: i32, w: i32, value: &str
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_auth_form(
+    c: &mut Canvas,
+    t: &mut Text,
+    x: i32,
+    w: i32,
+    y: i32,
+    email: &str,
+    pass: &str,
+    user: &str,
+    afield: usize,
+    amode: u8,
+    busy: bool,
+    err: &str,
+    accent: u32,
+    text: u32,
+    sub: u32,
+) -> i32 {
+    // Same sign in / create account form as the cwinsole Network screen, with the button at the bottom.
+    let mode_label = if amode == 0 { "Sign in" } else { "Create account" };
+    t.draw(c, x as f32, y as f32, &format!("Mode: {}   (Left and Right change)", mode_label), 20.0, accent);
+    let pass_mask = "*".repeat(pass.len().min(40));
+    let labels = ["Email", "Password", "User name"];
+    let values = [email.to_string(), pass_mask, user.to_string()];
+    let count = if amode == 0 { 2 } else { 3 };
+    let top = y + 30;
+    for i in 0..count {
+        let fy = top + i as i32 * 62;
+        t.draw(c, x as f32, fy as f32, labels[i], 15.0, sub);
+        let focused = afield == i;
+        c.round_rect(x, fy + 18, w, 40, 10, rgb(255, 255, 255));
+        c.round_frame(x, fy + 18, w, 40, 10, if focused { accent } else { rgb(196, 202, 212) }, if focused { 3 } else { 1 });
+        let shown = if values[i].is_empty() {
+            match i {
+                0 => "Type your email".to_string(),
+                1 => "Type your password".to_string(),
+                _ => "Type your user name".to_string(),
+            }
+        } else {
+            values[i].clone()
+        };
+        let col = if values[i].is_empty() { sub } else { text };
+        t.draw(c, (x + 16) as f32, (fy + 25) as f32, &shown, 19.0, col);
+        if focused {
+            let vw = if values[i].is_empty() { 0.0 } else { t.measure(&values[i], 19.0) };
+            c.rect(x + 18 + vw as i32, fy + 23, 2, 28, accent);
+        }
+    }
+    let by = top + count as i32 * 62 + 6;
+    let button_focus = afield >= count;
+    let label = if amode == 0 { "Sign in" } else { "Create account" };
+    c.round_rect(x, by, w, 44, 22, if button_focus { accent } else { rgb(188, 198, 210) });
+    t.draw_centered(c, (x + w / 2) as f32, (by + 9) as f32, label, 22.0, rgb(255, 255, 255));
+    if busy {
+        t.draw(c, x as f32, (by + 52) as f32, "Talking to the cloud server...", 17.0, sub);
+    } else if !err.is_empty() {
+        let short: String = if err.chars().count() > 60 { err.chars().take(57).collect::<String>() + "..." } else { err.to_string() };
+        t.draw(c, x as f32, (by + 52) as f32, &short, 17.0, rgb(200, 50, 50));
+    }
+    by + 74
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_setup(
     c: &mut Canvas,
     t: &mut Text,
@@ -902,6 +968,10 @@ fn draw_setup(
     acct: u8,
     email: &str,
     pass: &str,
+    user: &str,
+    amode: u8,
+    afield: usize,
+    abusy: bool,
     pin: &str,
     pin2: &str,
     net: u8,
@@ -949,23 +1019,23 @@ fn draw_setup(
                 SetupStep::ProfileName => ("Profile", "Make your profile.\nThis is your local user on this console.\nType your name with the keyboard.".to_string()),
                 SetupStep::AccountId => ("cwinsole ID", "Make your cwinsole ID.\nThis is your local account name.\nIt is not a Nintendo Network ID.\nUse letters and numbers.".to_string()),
                 SetupStep::AccountType => ("cwinsole Account", if acct == 0 { "Local profile only.\nIt stays on this PC.\nLeft and Right change it, Enter continues.".to_string() } else { "Sign in with email.\nUse cwinsole Network for friends, chat and achievements on your profile.\nLeft and Right change it, Enter continues.".to_string() }),
-                SetupStep::Email => ("Email address", if acct == 0 { "Local profile. No email needed.\nPress Enter to continue.".to_string() } else { "Type the email for your cwinsole Network account.\nPress Enter to continue.".to_string() }),
-                SetupStep::Password => ("Password", if acct == 0 { "Local profile. No password needed.\nPress Enter to continue.".to_string() } else { "Type a password of 6 or more characters.\nIt is hidden on screen. Press Enter to continue.".to_string() }),
+                SetupStep::AccountForm => ("cwinsole Account", String::new()),
                 SetupStep::Pin => ("PIN", "Keep your profile safe with a 4 digit PIN.\nType 4 digits, then press Enter.\nPress Enter with an empty field to skip.".to_string()),
                 SetupStep::PinConfirm => ("Confirm PIN", "Type the same 4 digit PIN again.\nPress Enter to continue.".to_string()),
                 SetupStep::Complete => ("Setup complete", "All done!\nYour Nintendo 3DS is ready to use.".to_string()),
                 _ => ("", String::new()),
             };
-            t.draw(c, 56.0, 116.0, title, 40.0, rgb(30, 52, 74));
-            t.draw_wrapped(c, 56.0, 180.0, &body, 24.0, rgb(64, 84, 106), 1160.0, 36.0, 4);
+            if cur != SetupStep::AccountForm {
+                t.draw(c, 56.0, 116.0, title, 40.0, rgb(30, 52, 74));
+                t.draw_wrapped(c, 56.0, 180.0, &body, 24.0, rgb(64, 84, 106), 1160.0, 36.0, 4);
+            }
             match cur {
                 SetupStep::Language => opt_selector(c, t, W as i32 / 2, 310, 760, LANGS[lang % LANGS.len()], rgb(30, 52, 74), rgb(0, 150, 205)),
                 SetupStep::Region => opt_selector(c, t, W as i32 / 2, 310, 760, REGIONS[region % REGIONS.len()], rgb(30, 52, 74), rgb(0, 150, 205)),
                 SetupStep::ProfileName => text_field(c, t, W as i32 / 2, 310, 760, name, "Type your name", rgb(0, 150, 205), rgb(30, 52, 74), rgb(140, 154, 170)),
                 SetupStep::AccountId => text_field(c, t, W as i32 / 2, 310, 760, account_id, "Type your cwinsole ID (letters and numbers)", rgb(0, 150, 205), rgb(30, 52, 74), rgb(140, 154, 170)),
                 SetupStep::AccountType => opt_selector(c, t, W as i32 / 2, 310, 760, if acct == 0 { "Local profile only" } else { "Sign in with email" }, rgb(30, 52, 74), rgb(0, 150, 205)),
-                SetupStep::Email if acct == 1 => text_field(c, t, W as i32 / 2, 310, 760, email, "Type your email", rgb(0, 150, 205), rgb(30, 52, 74), rgb(140, 154, 170)),
-                SetupStep::Password if acct == 1 => text_field(c, t, W as i32 / 2, 310, 760, &pass_mask, "Type your password", rgb(0, 150, 205), rgb(30, 52, 74), rgb(140, 154, 170)),
+                SetupStep::AccountForm if acct == 1 => { draw_auth_form(c, t, 220, W as i32 - 440, 104, email, pass, user, afield, amode, abusy, err, rgb(0, 150, 205), rgb(30, 52, 74), rgb(110, 124, 140)); }
                 SetupStep::Pin => text_field(c, t, W as i32 / 2, 310, 760, &pin_mask, "Type 4 digits, or leave empty to skip", rgb(0, 150, 205), rgb(30, 52, 74), rgb(140, 154, 170)),
                 SetupStep::PinConfirm => text_field(c, t, W as i32 / 2, 310, 760, &pin2_mask, "Type the same 4 digits again", rgb(0, 150, 205), rgb(30, 52, 74), rgb(140, 154, 170)),
                 _ => {}
@@ -990,8 +1060,7 @@ fn draw_setup(
                 SetupStep::ProfileName => format!("Name: {}", if name.is_empty() { "(empty)" } else { name }),
                 SetupStep::AccountId => format!("cwinsole ID: {}", if account_id.is_empty() { "(empty)" } else { account_id }),
                 SetupStep::AccountType => if acct == 0 { "Account: Local profile only".to_string() } else { "Account: Sign in with email".to_string() },
-                SetupStep::Email => format!("Email: {}", if email.is_empty() { "(empty)" } else { email }),
-                SetupStep::Password => format!("Password: {} characters", pass.len()),
+                SetupStep::AccountForm => if acct == 0 { "Account: Local profile only".to_string() } else if amode == 0 { "Account: Sign in".to_string() } else { "Account: Create account".to_string() },
                 SetupStep::Pin => if pin.is_empty() { "PIN: (empty, press Enter to skip)".to_string() } else { format!("PIN: {} digits", pin.len()) },
                 SetupStep::PinConfirm => if pin.is_empty() { "No PIN. Press Enter to continue.".to_string() } else { format!("Confirm PIN: {} digits", pin2.len()) },
                 SetupStep::Complete => format!(
@@ -1046,23 +1115,23 @@ fn draw_setup(
                 SetupStep::ProfileName => ("Your Profile", "Make your profile for this Wii.\nType your name with the keyboard.".to_string()),
                 SetupStep::AccountId => ("cwinsole ID", "Make your local account name.\nUse letters and numbers.\nIt is not a Nintendo Network ID.".to_string()),
                 SetupStep::AccountType => ("cwinsole Account", if acct == 0 { "Local profile only. It stays on this PC.\nLeft and Right change it, Enter continues.".to_string() } else { "Sign in with email for cwinsole Network.\nLeft and Right change it, Enter continues.".to_string() }),
-                SetupStep::Email => ("Email Address", if acct == 0 { "Local profile. No email needed.\nPress Enter to continue.".to_string() } else { "Type the email for your cwinsole Network account.\nPress Enter to continue.".to_string() }),
-                SetupStep::Password => ("Password", if acct == 0 { "Local profile. No password needed.\nPress Enter to continue.".to_string() } else { "Type a password of 6 or more characters.\nIt is hidden on screen. Press Enter to continue.".to_string() }),
+                SetupStep::AccountForm => ("cwinsole Account", String::new()),
                 SetupStep::Pin => ("PIN", "Keep your profile safe with a 4 digit PIN.\nType 4 digits, then press Enter.\nPress Enter with an empty field to skip.".to_string()),
                 SetupStep::PinConfirm => ("Confirm PIN", "Type the same 4 digit PIN again.\nPress Enter to continue.".to_string()),
                 SetupStep::Complete => ("Setup Complete", "Your Wii is ready to use!\nPress Enter to open the Wii Menu.".to_string()),
                 _ => ("", String::new()),
             };
-            t.draw_centered(c, cx as f32, 136.0, title, 36.0, rgb(42, 50, 66));
-            t.draw_wrapped(c, 260.0, 196.0, &body, 23.0, rgb(74, 86, 104), 760.0, 34.0, 5);
+            if cur != SetupStep::AccountForm {
+                t.draw_centered(c, cx as f32, 136.0, title, 36.0, rgb(42, 50, 66));
+                t.draw_wrapped(c, 260.0, 196.0, &body, 23.0, rgb(74, 86, 104), 760.0, 34.0, 5);
+            }
             match cur {
                 SetupStep::Language => opt_selector(c, t, cx, 380, 720, LANGS[lang % LANGS.len()], rgb(42, 50, 66), rgb(0, 148, 222)),
                 SetupStep::Aspect => opt_selector(c, t, cx, 380, 720, ASPECTS[aspect % ASPECTS.len()], rgb(42, 50, 66), rgb(0, 148, 222)),
                 SetupStep::ProfileName => text_field(c, t, cx, 380, 720, name, "Type your name", rgb(0, 148, 222), rgb(42, 50, 66), rgb(140, 152, 168)),
                 SetupStep::AccountId => text_field(c, t, cx, 380, 720, account_id, "Type your cwinsole ID", rgb(0, 148, 222), rgb(42, 50, 66), rgb(140, 152, 168)),
                 SetupStep::AccountType => opt_selector(c, t, cx, 380, 720, if acct == 0 { "Local profile only" } else { "Sign in with email" }, rgb(42, 50, 66), rgb(0, 148, 222)),
-                SetupStep::Email if acct == 1 => text_field(c, t, cx, 380, 720, email, "Type your email", rgb(0, 148, 222), rgb(42, 50, 66), rgb(140, 152, 168)),
-                SetupStep::Password if acct == 1 => text_field(c, t, cx, 380, 720, &pass_mask, "Type your password", rgb(0, 148, 222), rgb(42, 50, 66), rgb(140, 152, 168)),
+                SetupStep::AccountForm if acct == 1 => { draw_auth_form(c, t, 260, 760, 130, email, pass, user, afield, amode, abusy, err, rgb(0, 148, 222), rgb(42, 50, 66), rgb(120, 132, 148)); }
                 SetupStep::Pin => text_field(c, t, cx, 380, 720, &pin_mask, "Type 4 digits, or leave empty to skip", rgb(0, 148, 222), rgb(42, 50, 66), rgb(140, 152, 168)),
                 SetupStep::PinConfirm => text_field(c, t, cx, 380, 720, &pin2_mask, "Type the same 4 digits again", rgb(0, 148, 222), rgb(42, 50, 66), rgb(140, 152, 168)),
                 SetupStep::Internet => {
@@ -1119,15 +1188,16 @@ fn draw_setup(
                 SetupStep::ProfileName => ("Create a User", "Make your user on this Wii U.\nType your name with the keyboard.".to_string()),
                 SetupStep::AccountId => ("cwinsole ID", "Make your local account name.\nUse letters and numbers.\nIt is not a Nintendo Network ID.".to_string()),
                 SetupStep::AccountType => ("cwinsole Account", if acct == 0 { "Local profile only. It stays on this PC.\nLeft and Right change it, Enter continues.".to_string() } else { "Sign in with email for cwinsole Network.\nLeft and Right change it, Enter continues.".to_string() }),
-                SetupStep::Email => ("Email Address", if acct == 0 { "Local profile. No email needed.\nPress Enter to continue.".to_string() } else { "Type the email for your cwinsole Network account.\nPress Enter to continue.".to_string() }),
-                SetupStep::Password => ("Password", if acct == 0 { "Local profile. No password needed.\nPress Enter to continue.".to_string() } else { "Type a password of 6 or more characters.\nIt is hidden on screen. Press Enter to continue.".to_string() }),
+                SetupStep::AccountForm => ("cwinsole Account", String::new()),
                 SetupStep::Pin => ("PIN", "Keep your profile safe with a 4 digit PIN.\nType 4 digits, then press Enter.\nPress Enter with an empty field to skip.".to_string()),
                 SetupStep::PinConfirm => ("Confirm PIN", "Type the same 4 digit PIN again.\nPress Enter to continue.".to_string()),
                 SetupStep::Complete => ("Setup Complete", "Your Wii U is ready to use!\nPress Enter to open the Wii U Menu.".to_string()),
                 _ => ("", String::new()),
             };
-            t.draw_centered(c, cx as f32, 136.0, title, 36.0, rgb(38, 50, 66));
-            t.draw_wrapped(c, 310.0, 196.0, &body, 23.0, rgb(76, 94, 112), 660.0, 34.0, 4);
+            if cur != SetupStep::AccountForm {
+                t.draw_centered(c, cx as f32, 136.0, title, 36.0, rgb(38, 50, 66));
+                t.draw_wrapped(c, 310.0, 196.0, &body, 23.0, rgb(76, 94, 112), 660.0, 34.0, 4);
+            }
             match cur {
                 SetupStep::Language => opt_selector(c, t, cx, 372, 660, LANGS[lang % LANGS.len()], rgb(38, 50, 66), accent),
                 SetupStep::Region => opt_selector(c, t, cx, 372, 660, REGIONS[region % REGIONS.len()], rgb(38, 50, 66), accent),
@@ -1135,8 +1205,7 @@ fn draw_setup(
                 SetupStep::ProfileName => text_field(c, t, cx, 372, 660, name, "Type your name", accent, rgb(38, 50, 66), rgb(140, 152, 168)),
                 SetupStep::AccountId => text_field(c, t, cx, 372, 660, account_id, "Type your cwinsole ID", accent, rgb(38, 50, 66), rgb(140, 152, 168)),
                 SetupStep::AccountType => opt_selector(c, t, cx, 372, 660, if acct == 0 { "Local profile only" } else { "Sign in with email" }, rgb(38, 50, 66), accent),
-                SetupStep::Email if acct == 1 => text_field(c, t, cx, 372, 660, email, "Type your email", accent, rgb(38, 50, 66), rgb(140, 152, 168)),
-                SetupStep::Password if acct == 1 => text_field(c, t, cx, 372, 660, &pass_mask, "Type your password", accent, rgb(38, 50, 66), rgb(140, 152, 168)),
+                SetupStep::AccountForm if acct == 1 => { draw_auth_form(c, t, 340, 620, 118, email, pass, user, afield, amode, abusy, err, accent, rgb(38, 50, 66), rgb(120, 132, 148)); }
                 SetupStep::Pin => text_field(c, t, cx, 372, 660, &pin_mask, "Type 4 digits, or leave empty to skip", accent, rgb(38, 50, 66), rgb(140, 152, 168)),
                 SetupStep::PinConfirm => text_field(c, t, cx, 372, 660, &pin2_mask, "Type the same 4 digits again", accent, rgb(38, 50, 66), rgb(140, 152, 168)),
                 SetupStep::Internet => {
@@ -1471,6 +1540,145 @@ fn draw_wizard(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, step: usize
         t.draw(c, 190.0, 400.0, "Press Enter to save and open the eShop.", 22.0, p.accent);
     }
     list_hints(c, t, p, "Left and Right: choose Yes or No   Enter: next   Backspace: back");
+}
+
+fn draw_online(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize, game: u8, room: Option<&crate::cloud::RoomState>, invites: &[crate::cloud::InviteInfo], msg: &str) {
+    draw_header(c, t, ctx, p, "Online Games");
+    panel(c, 110, 92, W as i32 - 220, 576, p);
+    let gname = |g: &str| if g == "c4" { "Connect Four" } else { "Tic Tac Toe" };
+    if let Some(r) = room {
+        t.draw(c, 160.0, 108.0, &format!("{}   Room code {}", gname(&r.game), r.code), 24.0, p.text);
+        let you = if r.you == "host" { "X" } else { "O" };
+        let status = match r.status.as_str() {
+            "waiting" => "Waiting for your friend. Share the room code.".to_string(),
+            "playing" => if r.turn == r.you { format!("You are {}. Your turn. Arrows move, Enter places your mark.", you) } else { format!("You are {}. Waiting for the other player...", you) },
+            "draw" => "Draw. Press Enter to leave the room.".to_string(),
+            "host_won" | "guest_won" => {
+                let won = (r.status == "host_won" && r.you == "host") || (r.status == "guest_won" && r.you == "guest");
+                if won { "You win! Press Enter to leave the room.".to_string() } else { "You lose. Press Enter to leave the room.".to_string() }
+            }
+            _ => r.status.clone(),
+        };
+        t.draw(c, 160.0, 142.0, &format!("{} vs {}", r.host, if r.guest.is_empty() { "(waiting)" } else { &r.guest }), 17.0, p.sub);
+        t.draw(c, 160.0, 166.0, &status, 18.0, p.accent);
+        let b: Vec<char> = r.board.chars().collect();
+        let playing = r.status == "playing" && r.turn == r.you;
+        if r.game == "c4" {
+            let cell = 64;
+            let x0 = (W as i32 - 7 * cell) / 2;
+            let y0 = 206;
+            for row in 0..6 {
+                for col in 0..7 {
+                    let ch = b.get(row * 7 + col).copied().unwrap_or('.');
+                    let cx = x0 + col as i32 * cell + cell / 2;
+                    let cy = y0 + row as i32 * cell + cell / 2;
+                    if ch == 'X' {
+                        c.round_rect(cx - 22, cy - 22, 44, 44, 22, rgb(220, 50, 50));
+                    } else if ch == 'O' {
+                        c.round_rect(cx - 22, cy - 22, 44, 44, 22, rgb(240, 190, 40));
+                    } else {
+                        c.round_rect(cx - 22, cy - 22, 44, 44, 22, rgb(230, 234, 240));
+                    }
+                    if playing && col == sel {
+                        c.round_frame(cx - 28, cy - 28, 56, 56, 28, p.accent, 3);
+                    }
+                }
+            }
+        } else {
+            let cell = 104;
+            let x0 = (W as i32 - 3 * cell) / 2;
+            let y0 = 210;
+            for i in 0..9 {
+                let row = i / 3;
+                let col = i % 3;
+                let x = x0 + col as i32 * cell;
+                let y = y0 + row as i32 * cell;
+                let ch = b.get(i).copied().unwrap_or(' ');
+                c.round_rect(x + 4, y + 4, cell - 8, cell - 8, 14, if playing && i == sel { rgb(228, 240, 252) } else { rgb(236, 240, 246) });
+                c.round_frame(x + 4, y + 4, cell - 8, cell - 8, 14, if playing && i == sel { p.accent } else { p.panel_edge }, if playing && i == sel { 3 } else { 1 });
+                let (label, colr) = match ch {
+                    'X' => ("X", rgb(220, 50, 50)),
+                    'O' => ("O", rgb(240, 170, 40)),
+                    _ => ("", p.sub),
+                };
+                if !label.is_empty() {
+                    t.draw_centered(c, (x + cell / 2) as f32, (y + 28) as f32, label, 52.0, colr);
+                }
+            }
+        }
+        if !msg.is_empty() {
+            t.draw(c, 160.0, 580.0, msg, 17.0, rgb(200, 60, 60));
+        }
+        list_hints(c, t, p, "Arrows: move mark   Enter: place mark or leave   Esc: close room");
+        return;
+    }
+    let friends = ctx.friends;
+    let ins = invites.len();
+    let total = ins + friends.len() + 1;
+    if total <= 1 && friends.is_empty() && invites.is_empty() {
+        t.draw(c, 160.0, 140.0, "No friends yet. Add a friend first.", 22.0, p.sub);
+    }
+    let sel = if total > 0 { sel.min(total - 1) } else { 0 };
+    for i in 0..total.min(8) {
+        let y = 132 + i as i32 * 56;
+        row(c, 150, y, W as i32 - 300, 46, i == sel, p, 10);
+        if i < ins {
+            let iv = &invites[i];
+            t.draw(c, 172.0, (y + 10) as f32, &format!("Join {}'s {}", iv.host, gname(&iv.game)), 22.0, p.text);
+            t.draw_right(c, (W - 174) as f32, (y + 13) as f32, &format!("code {}", iv.code), 17.0, p.accent);
+        } else if i < ins + friends.len() {
+            let f = &friends[i - ins];
+            t.draw(c, 172.0, (y + 10) as f32, &format!("Invite {} to {}", f.username, if game == 0 { "Tic Tac Toe" } else { "Connect Four" }), 22.0, p.text);
+            t.draw_right(c, (W - 174) as f32, (y + 13) as f32, &f.code, 17.0, p.sub);
+        } else {
+            t.draw(c, 172.0, (y + 10) as f32, "Back to Friends", 22.0, p.text);
+        }
+    }
+    if !msg.is_empty() {
+        t.draw(c, 160.0, 600.0, msg, 17.0, rgb(200, 60, 60));
+    }
+    list_hints(c, t, p, "Up and Down: choose   Left and Right: game   Enter: play or invite   R: refresh   Backspace: friends");
+}
+
+fn draw_voice_call(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, friend: &str, status: &str) {
+    draw_header(c, t, ctx, p, "Voice Call");
+    panel(c, 240, 150, W as i32 - 480, 400, p);
+    t.draw_centered(c, W as f32 / 2.0, 200.0, friend, 42.0, p.text);
+    t.draw_centered(c, W as f32 / 2.0, 276.0, status, 26.0, p.accent);
+    t.draw_centered(c, W as f32 / 2.0, 344.0, "Voice call over cwinsole Network", 20.0, p.sub);
+    t.draw_centered(c, W as f32 / 2.0, 386.0, "Keep cwinsole open. Press Escape to hang up.", 20.0, p.sub);
+    list_hints(c, t, p, "Escape: hang up");
+}
+
+fn draw_plugin_store(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize, loading: bool, err: &str) {
+    draw_header(c, t, ctx, p, "Plugin Store");
+    panel(c, 140, 92, W as i32 - 280, 576, p);
+    t.draw(c, 180.0, 108.0, "Plugins from the cwinsole store", 28.0, p.text);
+    if loading {
+        t.draw(c, 180.0, 160.0, "Loading plugins...", 22.0, p.sub);
+    } else if ctx.plugin_store.is_empty() {
+        t.draw(c, 180.0, 160.0, "No plugins in the store yet. Press R to try again.", 22.0, p.sub);
+    } else {
+        let len = ctx.plugin_store.len();
+        let sel = sel.min(len - 1);
+        let top = if sel > 4 { sel - 4 } else { 0 };
+        for (row_i, i) in (top..len.min(top + 5)).enumerate() {
+            let p_item = &ctx.plugin_store[i];
+            let y = 158 + row_i as i32 * 92;
+            let selected = i == sel;
+            row(c, 180, y, W as i32 - 360, 78, selected, p, 12);
+            t.draw(c, 202.0, (y + 10) as f32, &p_item.title, 25.0, p.text);
+            let installed = crate::plugins::store_plugin_installed(ctx.root, &p_item.id);
+            t.draw_right(c, (W - 204) as f32, (y + 13) as f32, if installed { "Installed" } else { "Free" }, 18.0, p.accent);
+            let line = format!("by {}   {}", p_item.author, p_item.description);
+            let short: String = if line.chars().count() > 96 { line.chars().take(93).collect::<String>() + "..." } else { line };
+            t.draw(c, 202.0, (y + 44) as f32, &short, 16.0, p.sub);
+        }
+    }
+    if !err.is_empty() {
+        t.draw_wrapped(c, 180.0, 580.0, err, 17.0, rgb(200, 60, 60), 900.0, 24.0, 2);
+    }
+    list_hints(c, t, p, "Up and Down: plugin   Enter: install   R: refresh   Backspace: eShop menu");
 }
 
 fn draw_popular(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize) {

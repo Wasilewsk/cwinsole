@@ -59,7 +59,7 @@ The first time you enter a mode, the console setup wizard starts. It looks and s
 - Wii: Welcome, Health and Safety, Wrist Strap, Language, TV aspect ratio, Date and time, Internet connection test, Profile name, cwinsole ID, cwinsole Account, Email, Password, PIN, Confirm PIN, Complete.
 - Wii U: Welcome, Language, Country, Date and time, TV aspect ratio, Internet connection test, Profile name, cwinsole ID, cwinsole Account, Email, Password, PIN, Confirm PIN, Complete.
 
-The cwinsole Account step is "Local profile only" by default. Choose "Sign in with email" with Left and Right to make a cwinsole Network account during setup. The email and password steps are skipped by pressing Enter when you stay local.
+The cwinsole Account step is "Local profile only" by default. Choose "Create or sign in to cwinsole Network" with Left and Right to make a cwinsole Network account during setup. That step shows the same sign in / create account form as the account screen: Email, Password and User name fields, Left and Right switch between "Create account" and "Sign in", Up and Down move between fields, and the "Create account" button is at the bottom. You can type in the fields at once. When you stay local, the account form is skipped.
 
 During the profile steps you type a name, a cwinsole ID, and a 4 digit PIN. To skip the PIN, leave it empty and press Enter twice. The PIN is saved with your profile; NVDA never reads the digits aloud.
 
@@ -154,6 +154,13 @@ See `worker/README.md` for the API. For local tests run `node worker/test.mjs`. 
 
 In the app: Settings > Profile and Network ID > cwinsole Network account signs in (or creates an account). When signed in, achievements unlock on your profile and go to your cloud profile, friends work, and you can send messages in the chat channel. Reading the chat works without an account.
 
+## Online games and voice calls
+
+Friends need a cwinsole Network account and must add each other by friend code.
+
+- Online Games: open Friends, choose a friend, press O. Pick Tic Tac Toe or Connect Four with Left and Right, then press Enter to make a room and invite that friend. Press Enter on a friend to make the room. The room code shows on screen; your friend sees the invitation at the top of Online Games and presses Enter to join. Arrow keys move your mark, Enter places it. You are X (host) or O (guest). Press Enter after the game ends, or Escape, to close the room. Press R in Online Games to refresh invitations.
+- Voice calls: in Friends, choose a friend and press V. The friend hears the call and presses Y to answer or N to decline. Talk near your microphone; press Escape to hang up. Audio goes through the cwinsole Network server in short 8 kHz chunks (it is a simple voice stream, not a phone line). The server API has `/rooms`, `/rooms/join`, `/rooms/move`, `/rooms/leave`, `/online/invites` and `/voice/call`, `/voice/incoming`, `/voice/answer`, `/voice/audio`, `/voice/poll`, `/voice/hangup`.
+
 ## Friends, chat and achievements
 
 - Friends: the Friends app on the home menu, or Profiles > Friends, or Settings > Profile and Network ID > Friends. Press A to add a friend with a friend code, Enter to remove, R to refresh. The list shows each friend's achievements.
@@ -163,6 +170,8 @@ In the app: Settings > Profile and Network ID > cwinsole Network account signs i
 ## YouTube
 
 The home menu has a YouTube app (red play button) in all three modes. It uses `yt-dlp` to search YouTube and get videos, and `ffplay` from FFmpeg to show the video in its own window. Both are found automatically on the PATH (this PC has them from Scoop). You can set another `yt-dlp` path in Settings > Advanced > yt-dlp path.
+
+The download uses a temporary file named `<id>.part.mp4`, so the finished MP4 is renamed to `data/videos/<id>.mp4` and plays at once. (Before 0.3.0 the temporary name did not match the file that yt-dlp made, so every video failed to save.)
 
 - Search YouTube: type words, press Enter, then press Down to the results.
 - Enter on a video downloads it to `data/videos/<id>.mp4` (up to 720p, MP4) and plays it in an ffplay window. The console music pauses while the video plays and comes back when you close the video window. Press Enter on the same video again to play it at once from `data/videos`.
@@ -174,9 +183,9 @@ If `yt-dlp` or FFmpeg is missing, install them for example with `scoop install y
 
 ## Sound and speech when the exe runs on its own
 
-`cwinsole.exe` has the NVDA controller DLL and small fallback sound effects built in. So the GitHub release exe, or `target\release\cwinsole.exe`, still speaks through NVDA and has menu sounds when it runs without the project folder.
+`cwinsole.exe` has the NVDA controller DLL and real console sound effects built in for each mode. So the GitHub release exe, or `target\release\cwinsole.exe`, still speaks through NVDA and plays the 3DS, Wii or Wii U menu sounds when it runs without the project folder. The built-in sounds are copied from `assets/fallback/` (the 3DS HOME Menu sounds, Wii Menu sounds and Wii U system sounds). They are no longer taken from the kart or mushroom games.
 
-The music and the console sound effects live in the `assets/` folder next to the exe. Put `cwinsole.exe` inside the cwinsole project folder (or keep the `assets` folder next to the exe) to get console music and sounds. Without the folder, the app shows a message and uses the built-in sounds.
+The music and all other console sound effects live in the `assets/` folder next to the exe. Put `cwinsole.exe` inside the cwinsole project folder (or keep the `assets` folder next to the exe) to get console music and all sounds. Without the folder, the app shows a message and uses the built-in console sounds.
 
 To see what the app found, run:
 
@@ -197,9 +206,17 @@ cwinsole has a software update system built on GitHub Releases (`https://github.
 
 The `assets/` folder holds 3.9 GB of console soundtracks and is not in the Git repository. Keep your local `assets/` folder next to the exe. The sound files are copied from the game consoles and are not part of the source code.
 
-## Plugins
+## Plugins and the Plugin Store
 
-Plugins are off by default. Turn them on in Settings > Advanced > Plugins. The app shows a warning first: enabling plugins may allow malicious code to execute on your device, so you must choose OK (Enter on OK) to continue. Press Backspace or Cancel to keep plugins off. When on, the app reads every `plugins/*.json` file and adds its games to the eShop under cwinsole Games. Plugin games then download and launch like the built-in games. Bad files are skipped.
+Plugins are off by default. Turn them on in Settings > Advanced > Plugins. The app shows a warning first: enabling plugins may allow malicious code to execute on your device, so you must choose OK (Enter on OK) to continue. Press Backspace or Cancel to keep plugins off. When on, the app reads every `plugins/*.json` file and adds its games to the eShop under cwinsole Games.
+
+The eShop now has a Plugin Store. It reads the plugin list from the cloud server (`GET /plugins`). Signed-in players can publish more with `POST /plugins`. The store starts with:
+
+- DS Book, made by Sega: a story book reader (Left and Right turn the page, Enter reads the page).
+- Dice and Coin, made by cwinsole: roll a die or flip a coin.
+- Note Pad, made by cwinsole: type and save talking notes.
+
+To install a plugin: turn plugins on first (Settings > Advanced > Plugins), open eShop > Plugin Store, choose a plugin and press Enter. The manifest goes into the `plugins` folder, then the plugin appears in eShop > cwinsole Games. Press Enter there to download its exe from the release. Source files: `src/bin/cwinsole-dsbook.rs`, `src/bin/cwinsole-dice.rs`, `src/bin/cwinsole-notepad.rs`. Plugin games then download and launch like the built-in games. Bad files are skipped.
 
 Example `plugins/mypack.json`:
 

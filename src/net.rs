@@ -77,6 +77,14 @@ pub enum BgMsg {
         title: String,
         result: Result<std::path::PathBuf, String>,
     },
+    PluginStore(Result<Vec<crate::cloud::StorePlugin>, String>),
+    VoiceIncoming(Result<Option<(String, String)>, String>),
+    VoiceEvent(String),
+    VoiceAccepted(String, String),
+    VoiceStarted(Result<(String, String), String>),
+    OnlineInvites(Result<Vec<crate::cloud::InviteInfo>, String>),
+    OnlineRoom(Result<crate::cloud::RoomState, String>),
+    OnlineCreated(Result<crate::cloud::RoomState, String>),
 }
 
 

@@ -201,6 +201,178 @@ pub fn account_delete(base_url: &str, token: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A plug-in in the cwinsole Plugin Store.
+#[derive(Clone, Debug)]
+pub struct StorePlugin {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub description: String,
+    pub exe: String,
+    pub url: String,
+    pub banner: String,
+    pub version: String,
+}
+
+pub fn plugin_store(base_url: &str) -> Result<Vec<StorePlugin>, String> {
+    if base_url.trim().is_empty() {
+        return Err("No cloud server URL is set.".into());
+    }
+    let v = get(&format!("{}/plugins", base(base_url)), None)?;
+    let mut out = Vec::new();
+    if let Some(arr) = v.get("plugins").and_then(|a| a.as_array()) {
+        for p in arr {
+            let g = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let id = g("id");
+            if id.is_empty() {
+                continue;
+            }
+            out.push(StorePlugin {
+                id,
+                title: g("title"),
+                author: g("author"),
+                description: g("description"),
+                exe: g("exe"),
+                url: g("url"),
+                banner: g("banner"),
+                version: g("version"),
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Debug)]
+pub struct RoomState {
+    pub code: String,
+    pub game: String,
+    pub host: String,
+    pub guest: String,
+    pub board: String,
+    pub turn: String,
+    pub status: String,
+    pub you: String,
+}
+
+fn room_from(v: &Value) -> Option<RoomState> {
+    let r = v.get("room")?;
+    let g = |k: &str| r.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    Some(RoomState {
+        code: g("code"),
+        game: g("game"),
+        host: g("host"),
+        guest: g("guest"),
+        board: g("board"),
+        turn: g("turn"),
+        status: g("status"),
+        you: g("you"),
+    })
+}
+
+pub fn room_create(base_url: &str, token: &str, game: &str, friend_code: &str) -> Result<RoomState, String> {
+    let v = post(&format!("{}/rooms", base(base_url)), Some(token), &json!({ "game": game, "friend_code": friend_code }))?;
+    room_from(&v).ok_or_else(|| "Bad server reply.".into())
+}
+
+pub fn room_join(base_url: &str, token: &str, code: &str) -> Result<RoomState, String> {
+    let v = post(&format!("{}/rooms/join", base(base_url)), Some(token), &json!({ "code": code }))?;
+    room_from(&v).ok_or_else(|| "Bad server reply.".into())
+}
+
+pub fn room_get(base_url: &str, token: &str, code: &str) -> Result<RoomState, String> {
+    let v = get(&format!("{}/rooms?code={}", base(base_url), code), Some(token))?;
+    room_from(&v).ok_or_else(|| "Bad server reply.".into())
+}
+
+pub fn room_move(base_url: &str, token: &str, code: &str, mv: u32) -> Result<RoomState, String> {
+    let v = post(&format!("{}/rooms/move", base(base_url)), Some(token), &json!({ "code": code, "move": mv }))?;
+    room_from(&v).ok_or_else(|| "Bad server reply.".into())
+}
+
+pub fn room_leave(base_url: &str, token: &str, code: &str) -> Result<(), String> {
+    post(&format!("{}/rooms/leave", base(base_url)), Some(token), &json!({ "code": code }))?;
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub struct InviteInfo {
+    pub code: String,
+    pub game: String,
+    pub host: String,
+    pub started: bool,
+}
+
+pub fn online_invites(base_url: &str, token: &str) -> Result<Vec<InviteInfo>, String> {
+    let v = get(&format!("{}/online/invites", base(base_url)), Some(token))?;
+    let mut out = Vec::new();
+    if let Some(arr) = v.get("rooms").and_then(|a| a.as_array()) {
+        for r in arr {
+            let g = |k: &str| r.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            out.push(InviteInfo {
+                code: g("code"),
+                game: g("game"),
+                host: g("host"),
+                started: r.get("started").and_then(|x| x.as_bool()).unwrap_or(false),
+            });
+        }
+    }
+    Ok(out)
+}
+
+pub fn voice_call(base_url: &str, token: &str, friend_code: &str) -> Result<(String, String), String> {
+    let v = post(&format!("{}/voice/call", base(base_url)), Some(token), &json!({ "friend_code": friend_code }))?;
+    let call = v.get("call").cloned().unwrap_or(Value::Null);
+    let id = call.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let to = call.get("to").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if id.is_empty() {
+        return Err("Bad server reply.".into());
+    }
+    Ok((id, to))
+}
+
+pub fn voice_incoming(base_url: &str, token: &str) -> Result<Option<(String, String)>, String> {
+    let v = get(&format!("{}/voice/incoming", base(base_url)), Some(token))?;
+    let call = match v.get("call") {
+        Some(c) if !c.is_null() => c,
+        _ => return Ok(None),
+    };
+    let id = call.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let from = call.get("from").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((id, from)))
+}
+
+pub fn voice_answer(base_url: &str, token: &str, id: &str, accept: bool) -> Result<(), String> {
+    post(&format!("{}/voice/answer", base(base_url)), Some(token), &json!({ "id": id, "accept": accept }))?;
+    Ok(())
+}
+
+pub fn voice_hangup(base_url: &str, token: &str, id: &str) -> Result<(), String> {
+    post(&format!("{}/voice/hangup", base(base_url)), Some(token), &json!({ "id": id }))?;
+    Ok(())
+}
+
+pub fn voice_audio(base_url: &str, token: &str, id: &str, data: &str) -> Result<(), String> {
+    post(&format!("{}/voice/audio", base(base_url)), Some(token), &json!({ "id": id, "data": data }))?;
+    Ok(())
+}
+
+pub fn voice_poll(base_url: &str, token: &str, id: &str, since: usize) -> Result<(String, Vec<(usize, String)>), String> {
+    let v = get(&format!("{}/voice/poll?id={}&since={}", base(base_url), id, since), Some(token))?;
+    let status = v.get("status").and_then(|x| x.as_str()).unwrap_or("ended").to_string();
+    let mut out = Vec::new();
+    if let Some(arr) = v.get("chunks").and_then(|a| a.as_array()) {
+        for c in arr {
+            let seq = c.get("seq").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+            let data = c.get("data").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            out.push((seq, data));
+        }
+    }
+    Ok((status, out))
+}
+
 pub fn chat_fetch(base_url: &str, since: u64) -> Result<Vec<ChatMsg>, String> {
     let v = get(&format!("{}/chat?since={}", base(base_url), since), None)?;
     let mut out = Vec::new();

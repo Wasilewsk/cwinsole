@@ -9,6 +9,7 @@ mod plugins;
 mod sfx;
 mod ui;
 mod update;
+mod voice;
 mod youtube;
 
 use audio::Audio;
@@ -186,6 +187,7 @@ enum ShopAct {
     Popular,
     Manual,
     FreeGames,
+    PluginStore,
     Wizard,
     Downloads,
     Back,
@@ -287,8 +289,7 @@ pub(crate) enum SetupStep {
     ProfileName,
     AccountId,
     AccountType,
-    Email,
-    Password,
+    AccountForm,
     Pin,
     PinConfirm,
     Complete,
@@ -310,8 +311,7 @@ pub(crate) fn setup_steps(mode: Mode) -> Vec<SetupStep> {
             SetupStep::ProfileName,
             SetupStep::AccountId,
             SetupStep::AccountType,
-            SetupStep::Email,
-            SetupStep::Password,
+            SetupStep::AccountForm,
             SetupStep::Pin,
             SetupStep::PinConfirm,
             SetupStep::Complete,
@@ -328,8 +328,7 @@ pub(crate) fn setup_steps(mode: Mode) -> Vec<SetupStep> {
             SetupStep::ProfileName,
             SetupStep::AccountId,
             SetupStep::AccountType,
-            SetupStep::Email,
-            SetupStep::Password,
+            SetupStep::AccountForm,
             SetupStep::Pin,
             SetupStep::PinConfirm,
             SetupStep::Complete,
@@ -345,8 +344,7 @@ pub(crate) fn setup_steps(mode: Mode) -> Vec<SetupStep> {
             SetupStep::ProfileName,
             SetupStep::AccountId,
             SetupStep::AccountType,
-            SetupStep::Email,
-            SetupStep::Password,
+            SetupStep::AccountForm,
             SetupStep::Pin,
             SetupStep::PinConfirm,
             SetupStep::Complete,
@@ -404,7 +402,7 @@ impl EditProfile {
 enum Screen {
     Choose { sel: usize },
     Reset { sel: usize },
-    Setup { step: usize, lang: usize, region: usize, aspect: usize, name: String, account_id: String, acct: u8, email: String, pass: String, pin: String, pin2: String, net: u8, err: String },
+    Setup { step: usize, lang: usize, region: usize, aspect: usize, name: String, account_id: String, acct: u8, email: String, pass: String, user: String, amode: u8, afield: usize, abusy: bool, pin: String, pin2: String, net: u8, err: String },
     Profiles { sel: usize },
     ProfileEdit { edit: EditProfile, field: usize, is_new: bool, err: String },
     ProfileDelete { sel: usize },
@@ -415,6 +413,9 @@ enum Screen {
     Shop { sel: usize },
     Popular { sel: usize },
     FreeShop { sel: usize },
+    PluginStore { sel: usize, loading: bool, err: String },
+    Online { sel: usize, game: u8, room: Option<cloud::RoomState>, invites: Vec<cloud::InviteInfo>, msg: String, busy: bool },
+    VoiceCall { friend: String, status: String },
     Search { source: String, query: String, items: Vec<SearchItem>, sel: usize, focus: usize, loading: bool, error: String },
     ManualForm { title: String, path: String, banner: String, focus: usize, error: String },
     Weather { info: Option<WeatherInfo>, error: String, loading: bool },
@@ -589,6 +590,9 @@ struct App {
     yt_store: YtStore,
     yt_child: Option<std::process::Child>,
     yt_title: String,
+    plugin_store: Vec<cloud::StorePlugin>,
+    incoming_call: Option<(String, String)>,
+    voice_active: Option<voice::VoiceHandle>,
 }
 
 impl App {
@@ -635,6 +639,9 @@ impl App {
             yt_store,
             yt_child: None,
             yt_title: String::new(),
+            plugin_store: Vec::new(),
+            incoming_call: None,
+            voice_active: None,
         }
     }
 
@@ -763,6 +770,10 @@ impl App {
             acct: 0,
             email: String::new(),
             pass: String::new(),
+            user: String::new(),
+            amode: 1,
+            afield: 0,
+            abusy: false,
             pin: String::new(),
             pin2: String::new(),
             net: 0,
@@ -825,20 +836,11 @@ impl App {
                     "cwinsole Account: Sign in with email. Left and Right change it. Press Enter to continue. You can sign in to cwinsole Network for friends, chat and achievements on your profile.".to_string()
                 }
             }
-            SetupStep::Email => {
+            SetupStep::AccountForm => {
                 if acct == 0 {
-                    "Local profile. No email needed. Press Enter to continue.".to_string()
-                } else if email.is_empty() {
-                    "Type your email address, then press Enter.".to_string()
+                    "Local profile. Press Enter to continue.".to_string()
                 } else {
-                    format!("Email: {}. Type to edit, then press Enter.", email)
-                }
-            }
-            SetupStep::Password => {
-                if acct == 0 {
-                    "Local profile. No password needed. Press Enter to continue.".to_string()
-                } else {
-                    format!("Password: {} characters. Type your password, then press Enter. It is hidden. Backspace deletes.", pass.len())
+                    "cwinsole Account. Create an account or sign in with your email. Type your email, password and user name. Up and Down change the field, Left and Right change between sign in and create account. Choose the button at the bottom and press Enter.".to_string()
                 }
             }
             SetupStep::Pin => {
@@ -1101,6 +1103,7 @@ impl App {
         let mut v = Vec::new();
         let s = self.data.as_ref().map(|d| d.settings.clone()).unwrap_or_default();
         v.push(("cwinsole Games".to_string(), ShopAct::FreeGames));
+        v.push(("Plugin Store".to_string(), ShopAct::PluginStore));
         if s.use_steam {
             v.push(("Search Steam".to_string(), ShopAct::SearchSteam));
         }
@@ -2400,6 +2403,40 @@ impl App {
             self.skip_track(-1);
             return;
         }
+        // An incoming voice call waits for Y (answer) or N (decline).
+        if let Some((id, from)) = self.incoming_call.clone() {
+            if k == Key::Y {
+                self.incoming_call = None;
+                self.sfx(SfxKind::Select);
+                self.say(&format!("Answering {}.", from));
+                self.screen = Screen::VoiceCall { friend: from.clone(), status: "Connecting...".into() };
+                if let Some((base, token)) = self.cloud_signed_in() {
+                    let tx = self.tx.clone();
+                    let (cid, cfrom) = (id.clone(), from.clone());
+                    std::thread::spawn(move || {
+                        match cloud::voice_answer(&base, &token, &cid, true) {
+                            Ok(()) => {
+                                let _ = tx.send(BgMsg::VoiceAccepted(cid, cfrom));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(BgMsg::VoiceEvent(format!("CALL_ENDED:Could not answer. {}", e)));
+                            }
+                        }
+                    });
+                }
+                return;
+            } else if k == Key::N {
+                self.incoming_call = None;
+                if let Some((base, token)) = self.cloud_signed_in() {
+                    let cid = id.clone();
+                    std::thread::spawn(move || {
+                        let _ = cloud::voice_answer(&base, &token, &cid, false);
+                    });
+                }
+                self.say("Call declined.");
+                return;
+            }
+        }
         let sc = std::mem::replace(&mut self.screen, Screen::Choose { sel: 0 });
         self.sfx_ctx = sfx_ctx_for(&sc);
         match sc {
@@ -2657,7 +2694,7 @@ impl App {
                     _ => self.screen = Screen::Home { sel },
                 }
             }
-            Screen::Setup { mut step, mut lang, mut region, mut aspect, mut name, mut account_id, mut acct, mut email, mut pass, mut pin, mut pin2, mut net, mut err } => {
+            Screen::Setup { mut step, mut lang, mut region, mut aspect, mut name, mut account_id, mut acct, mut email, mut pass, mut user, mut amode, mut afield, mut abusy, mut pin, mut pin2, mut net, mut err } => {
                 let mode = self.mode.unwrap_or(Mode::ThreeDs);
                 let steps = setup_steps(mode);
                 let total = steps.len();
@@ -2686,7 +2723,16 @@ impl App {
                             SetupStep::AccountType => {
                                 acct = 1 - acct;
                                 self.sfx(SfxKind::Move);
-                                self.say(if acct == 0 { "Local profile only" } else { "Sign in with email" });
+                                self.say(if acct == 0 { "Local profile only" } else { "Create or sign in to cwinsole Network" });
+                            }
+                            SetupStep::AccountForm if acct == 1 => {
+                                amode = 1 - amode;
+                                let fields = if amode == 0 { 2 } else { 3 };
+                                if afield >= fields {
+                                    afield = fields;
+                                }
+                                self.sfx(SfxKind::Move);
+                                self.say(if amode == 0 { "Sign in" } else { "Create account" });
                             }
                             _ => {}
                         }
@@ -2712,19 +2758,62 @@ impl App {
                                     account_id = clean;
                                 }
                             }
-                            SetupStep::Email => {
-                                let e = email.trim().to_string();
-                                if acct == 1 && !e.is_empty() && (!e.contains('@') || !e.contains('.')) {
-                                    err = "That email address is not valid.".into();
-                                    self.say(&err);
-                                    stay = true;
-                                }
-                            }
-                            SetupStep::Password => {
-                                if acct == 1 && !email.trim().is_empty() && pass.len() < 6 {
-                                    err = "The password needs at least 6 characters.".into();
-                                    self.say(&err);
-                                    stay = true;
+                            SetupStep::AccountForm => {
+                                if acct == 1 {
+                                    let fields = if amode == 0 { 2 } else { 3 };
+                                    if abusy {
+                                        stay = true;
+                                    } else if afield < fields {
+                                        if afield == fields - 1 && !email.trim().is_empty() && !pass.is_empty() {
+                                            afield = fields;
+                                            err.clear();
+                                            self.say(if amode == 0 { "Sign in button. Press Enter." } else { "Create account button. Press Enter." });
+                                        } else {
+                                            afield += 1;
+                                            err.clear();
+                                            if afield < fields {
+                                                self.say(["Email", "Password", "User name"][afield.min(2)]);
+                                            }
+                                        }
+                                        stay = true;
+                                    } else {
+                                        let e = email.trim().to_string();
+                                        if e.is_empty() || !e.contains('@') || !e.contains('.') {
+                                            err = "Type a valid email first.".into();
+                                            self.say(&err);
+                                            stay = true;
+                                        } else if pass.len() < 6 {
+                                            err = "The password needs at least 6 characters.".into();
+                                            self.say(&err);
+                                            stay = true;
+                                        } else if amode == 1 && user.trim().len() < 2 {
+                                            err = "Type a user name of at least 2 letters.".into();
+                                            self.say(&err);
+                                            stay = true;
+                                        } else {
+                                            let base = self.cfg.cloud_url.clone();
+                                            if base.trim().is_empty() {
+                                                err = "No cloud server URL is set. Set Cloud server URL in Settings, Profile and Network ID.".into();
+                                                self.say(&err);
+                                                stay = true;
+                                            } else {
+                                                abusy = true;
+                                                err.clear();
+                                                let tx = self.tx.clone();
+                                                let (m_mode, pw, un) = (amode, pass.clone(), user.trim().to_string());
+                                                self.say(if amode == 0 { "Signing in." } else { "Creating your account." });
+                                                std::thread::spawn(move || {
+                                                    let r = if m_mode == 0 {
+                                                        cloud::login(&base, &e, &pw)
+                                                    } else {
+                                                        cloud::register(&base, &e, &pw, &un)
+                                                    };
+                                                    let _ = tx.send(BgMsg::Cloud(CloudEvent::Auth { mode: m_mode, result: r }));
+                                                });
+                                                stay = true;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             SetupStep::Pin => {
@@ -2796,19 +2885,6 @@ impl App {
                                 self.unlock_achievement("setup", "Console ready");
                                 let done = format!("Setup complete. Welcome, {}. You are now using your profile, cwinsole ID {}.", pname, paid);
                                 self.say(&done);
-                                if acct == 1 && !email.trim().is_empty() && !pass.is_empty() {
-                                    let base = self.cfg.cloud_url.trim().to_string();
-                                    if base.is_empty() {
-                                        self.say("No cloud server URL is set. You can sign in later in Settings, Profile and Network ID.");
-                                    } else {
-                                        let tx = self.tx.clone();
-                                        let (e, pw, un) = (email.trim().to_string(), pass.clone(), pname.clone());
-                                        std::thread::spawn(move || {
-                                            let r = cloud::register_or_login(&base, &e, &pw, &un);
-                                            let _ = tx.send(BgMsg::Cloud(CloudEvent::Auth { mode: 2, result: r }));
-                                        });
-                                    }
-                                }
                                 self.announce_home(0);
                                 return;
                             }
@@ -2834,13 +2910,29 @@ impl App {
                                 account_id.pop();
                                 stay = true;
                             }
-                            SetupStep::Email if !email.is_empty() => {
-                                email.pop();
-                                stay = true;
-                            }
-                            SetupStep::Password if !pass.is_empty() => {
-                                pass.pop();
-                                stay = true;
+                            SetupStep::AccountForm if acct == 1 => {
+                                if abusy {
+                                    stay = true;
+                                } else {
+                                    let fields = if amode == 0 { 2 } else { 3 };
+                                    if afield >= fields {
+                                        afield -= 1;
+                                        stay = true;
+                                    } else {
+                                        let target = match afield {
+                                            0 => &mut email,
+                                            1 => &mut pass,
+                                            _ => &mut user,
+                                        };
+                                        if !target.is_empty() {
+                                            target.pop();
+                                            stay = true;
+                                        } else if afield > 0 {
+                                            afield -= 1;
+                                            stay = true;
+                                        }
+                                    }
+                                }
                             }
                             SetupStep::Pin if !pin.is_empty() => {
                                 pin.pop();
@@ -2854,6 +2946,11 @@ impl App {
                                 if step > 0 {
                                     self.sfx(SfxKind::Back);
                                     step -= 1;
+                                    if acct == 0 {
+                                        while step > 0 && steps[step] == SetupStep::AccountForm {
+                                            step -= 1;
+                                        }
+                                    }
                                     if steps[step] == SetupStep::Internet {
                                         net = 0;
                                     }
@@ -2891,17 +2988,17 @@ impl App {
                                     }
                                     stay = true;
                                 }
-                                SetupStep::Email => {
-                                    if (ch.is_ascii_alphanumeric() || "@._+-".contains(ch)) && email.len() < 60 {
-                                        email.push(ch);
+                                SetupStep::AccountForm if acct == 1 => {
+                                    if !abusy {
+                                        let fields = if amode == 0 { 2 } else { 3 };
+                                        match afield {
+                                            0 if (ch.is_ascii_alphanumeric() || "@._+-".contains(ch)) && email.len() < 60 => email.push(ch),
+                                            1 if pass.len() < 40 => pass.push(ch),
+                                            2 if afield < fields && (ch.is_ascii_alphanumeric() || ch == '_') && user.len() < 16 => user.push(ch),
+                                            _ => {}
+                                        }
+                                        stay = true;
                                     }
-                                    stay = true;
-                                }
-                                SetupStep::Password => {
-                                    if pass.len() < 40 {
-                                        pass.push(ch);
-                                    }
-                                    stay = true;
                                 }
                                 SetupStep::Pin => {
                                     if ch.is_ascii_digit() && pin.len() < 4 {
@@ -2921,20 +3018,29 @@ impl App {
                     }
                 }
                 if stay {
-                    self.screen = Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, pin, pin2, net, err };
+                    self.screen = Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, user, amode, afield, abusy, pin, pin2, net, err };
                     return;
                 }
                 step += 1;
+                if acct == 0 {
+                    while step < total - 1 && steps[step] == SetupStep::AccountForm {
+                        step += 1;
+                    }
+                }
                 err.clear();
+                if steps[step.min(total - 1)] == SetupStep::AccountForm {
+                    afield = 0;
+                    abusy = false;
+                }
                 let msg = self.setup_say(mode, step, lang, region, aspect, &name, &account_id, acct, &email, &pass, &pin, &pin2, net);
                 self.say(&msg);
                 if steps[step.min(total - 1)] == SetupStep::Internet && net == 0 {
                     net = 1;
                     self.start_net_test();
-                    self.screen = Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, pin, pin2, net, err };
+                    self.screen = Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, user, amode, afield, abusy, pin, pin2, net, err };
                     return;
                 }
-                self.screen = Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, pin, pin2, net, err };
+                self.screen = Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, user, amode, afield, abusy, pin, pin2, net, err };
             }
             Screen::Profiles { sel } => {
                 let profiles = match &self.data {
@@ -3372,6 +3478,21 @@ impl App {
                                 ));
                                 self.screen = Screen::FreeShop { sel: 0 };
                             }
+                            ShopAct::PluginStore => {
+                                let base = self.cfg.cloud_url.clone();
+                                if base.trim().is_empty() {
+                                    self.toast_msg("No cloud server URL is set.");
+                                    self.say("No cloud server URL is set.");
+                                } else {
+                                    self.say("Plugin Store. Loading plugins.");
+                                    self.screen = Screen::PluginStore { sel: 0, loading: true, err: String::new() };
+                                    let tx = self.tx.clone();
+                                    std::thread::spawn(move || {
+                                        let r = cloud::plugin_store(&base);
+                                        let _ = tx.send(BgMsg::PluginStore(r));
+                                    });
+                                }
+                            }
                             ShopAct::Wizard => {
                                 self.open_wizard();
                             }
@@ -3442,6 +3563,89 @@ impl App {
                         self.screen = Screen::Shop { sel: 0 };
                     }
                     _ => self.screen = Screen::FreeShop { sel },
+                }
+            }
+            Screen::PluginStore { mut sel, loading, mut err } => {
+                let list = self.plugin_store.clone();
+                let len = list.len();
+                let mut go_shop = false;
+                let mut refresh = false;
+                if len > 0 {
+                    sel = sel.min(len - 1);
+                } else {
+                    sel = 0;
+                }
+                match k {
+                    Key::Up if len > 0 => {
+                        sel = (sel + len - 1) % len;
+                        self.sfx(SfxKind::Move);
+                        let p = &list[sel];
+                        let st = if plugins::store_plugin_installed(&self.root, &p.id) { "Installed." } else { "Not installed." };
+                        self.say(&format!("{} of {}. {} by {}. {} {}. {}", sel + 1, len, p.title, p.author, p.description, st, if plugins::store_plugin_installed(&self.root, &p.id) { "" } else { "Press Enter to install." }));
+                    }
+                    Key::Down if len > 0 => {
+                        sel = (sel + 1) % len;
+                        self.sfx(SfxKind::Move);
+                        let p = &list[sel];
+                        let st = if plugins::store_plugin_installed(&self.root, &p.id) { "Installed." } else { "Not installed." };
+                        self.say(&format!("{} of {}. {} by {}. {} {}. {}", sel + 1, len, p.title, p.author, p.description, st, if plugins::store_plugin_installed(&self.root, &p.id) { "" } else { "Press Enter to install." }));
+                    }
+                    Key::Enter if len > 0 => {
+                        self.sfx(SfxKind::Select);
+                        let p = list[sel].clone();
+                        if plugins::store_plugin_installed(&self.root, &p.id) {
+                            let m = format!("{} is already installed. Find it in cwinsole Games.", p.title);
+                            err.clear();
+                            self.toast_msg(&m);
+                            self.say(&m);
+                        } else if !self.cfg.plugins_enabled {
+                            err = "Plugins are off. Turn on Plugins in Settings, Advanced, Plugins first.".into();
+                            self.sfx(SfxKind::Error);
+                            self.say(&err);
+                        } else {
+                            match plugins::install_store_plugin(&self.root, &p) {
+                                Ok(m) => {
+                                    err.clear();
+                                    self.sfx(SfxKind::Done);
+                                    self.toast_msg(&m);
+                                    self.say(&format!("{} Open the eShop, cwinsole Games to download and play it.", m));
+                                }
+                                Err(e) => {
+                                    err = e.clone();
+                                    self.sfx(SfxKind::Error);
+                                    self.say(&e);
+                                }
+                            }
+                        }
+                    }
+                    Key::R => {
+                        if !loading {
+                            refresh = true;
+                        }
+                    }
+                    Key::Backspace | Key::Escape => {
+                        self.sfx(SfxKind::Back);
+                        go_shop = true;
+                    }
+                    _ => {}
+                }
+                if go_shop {
+                    self.say("eShop menu.");
+                    self.screen = Screen::Shop { sel: 0 };
+                } else if refresh {
+                    let base = self.cfg.cloud_url.clone();
+                    if !base.trim().is_empty() {
+                        self.screen = Screen::PluginStore { sel, loading: true, err: String::new() };
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || {
+                            let r = cloud::plugin_store(&base);
+                            let _ = tx.send(BgMsg::PluginStore(r));
+                        });
+                    } else {
+                        self.screen = Screen::PluginStore { sel, loading, err };
+                    }
+                } else {
+                    self.screen = Screen::PluginStore { sel, loading, err };
                 }
             }
             Screen::Popular { sel } => {
@@ -4221,6 +4425,42 @@ impl App {
                         }
                         self.screen = Screen::Friends { sel, loading, err };
                     }
+                    Key::O => {
+                        if let Some((base, token)) = signed {
+                            self.say("Online games. Up and Down to choose an invitation or a friend. Left and Right change the game. Enter to play.");
+                            self.screen = Screen::Online { sel: 0, game: 0, room: None, invites: Vec::new(), msg: String::new(), busy: false };
+                            let tx = self.tx.clone();
+                            std::thread::spawn(move || {
+                                let r = cloud::online_invites(&base, &token);
+                                let _ = tx.send(BgMsg::OnlineInvites(r));
+                            });
+                        } else {
+                            self.say("Sign in to cwinsole Network to play online games.");
+                            self.screen = Screen::Friends { sel, loading, err };
+                        }
+                    }
+                    Key::V => {
+                        if let (Some(f), Some((base, token))) = (self.friends.get(sel).cloned(), signed) {
+                            if self.voice_active.is_some() {
+                                self.say("You are already in a call.");
+                                self.screen = Screen::Friends { sel, loading, err };
+                            } else {
+                                self.sfx(SfxKind::Select);
+                                self.say(&format!("Calling {}.", f.username));
+                                self.toast_msg(&format!("Calling {}...", f.username));
+                                let tx = self.tx.clone();
+                                let code = f.code.clone();
+                                std::thread::spawn(move || {
+                                    let r = cloud::voice_call(&base, &token, &code);
+                                    let _ = tx.send(BgMsg::VoiceStarted(r));
+                                });
+                                self.screen = Screen::Friends { sel, loading, err };
+                            }
+                        } else {
+                            self.say("Sign in to cwinsole Network and choose a friend to call.");
+                            self.screen = Screen::Friends { sel, loading, err };
+                        }
+                    }
                     Key::R => {
                         self.cloud_busy = false;
                         self.refresh_friends();
@@ -4234,6 +4474,191 @@ impl App {
                         self.announce_home(0);
                     }
                     _ => self.screen = Screen::Friends { sel, loading, err },
+                }
+            }
+            Screen::Online { mut sel, mut game, mut room, mut invites, mut msg, mut busy } => {
+                let friends = self.friends.clone();
+                let signed = self.cloud_signed_in();
+                let mut go_friends = false;
+                let mut fetch_inv = false;
+                let mut leave = false;
+                let mut join_code: Option<String> = None;
+                let mut make_invite: Option<String> = None;
+                let mut move_to: Option<u32> = None;
+                let mut new_sel = sel;
+                if let Some(r) = &room {
+                    match k {
+                        Key::Left => {
+                            if r.game == "c4" && r.status == "playing" && new_sel > 0 {
+                                new_sel -= 1;
+                                self.sfx(SfxKind::Move);
+                            } else if r.game == "ttt" && r.status == "playing" && new_sel % 3 > 0 {
+                                new_sel -= 1;
+                                self.sfx(SfxKind::Move);
+                            }
+                        }
+                        Key::Right => {
+                            if r.game == "c4" && r.status == "playing" && new_sel < 6 {
+                                new_sel += 1;
+                                self.sfx(SfxKind::Move);
+                            } else if r.game == "ttt" && r.status == "playing" && new_sel % 3 < 2 && new_sel + 1 < 9 {
+                                new_sel += 1;
+                                self.sfx(SfxKind::Move);
+                            }
+                        }
+                        Key::Up => {
+                            if r.game == "ttt" && r.status == "playing" && new_sel >= 3 {
+                                new_sel -= 3;
+                                self.sfx(SfxKind::Move);
+                            }
+                        }
+                        Key::Down => {
+                            if r.game == "ttt" && r.status == "playing" && new_sel + 3 < 9 {
+                                new_sel += 3;
+                                self.sfx(SfxKind::Move);
+                            }
+                        }
+                        Key::Enter => {
+                            if r.status == "playing" && r.turn == r.you {
+                                if busy {
+                                    self.say("Please wait.");
+                                } else {
+                                    move_to = Some(new_sel as u32);
+                                    busy = true;
+                                }
+                            } else if r.status == "waiting" {
+                                self.say(&format!("Waiting for the other player. Room code {}.", r.code));
+                            } else {
+                                leave = true;
+                            }
+                        }
+                        Key::Backspace | Key::Escape => leave = true,
+                        _ => {}
+                    }
+                } else {
+                    let ins = invites.len();
+                    let total = ins + friends.len() + 1;
+                    if total > 0 {
+                        sel = sel.min(total - 1);
+                    }
+                    match k {
+                        Key::Up => {
+                            if total > 0 {
+                                sel = (sel + total - 1) % total;
+                                self.sfx(SfxKind::Move);
+                            }
+                        }
+                        Key::Down => {
+                            if total > 0 {
+                                sel = (sel + 1) % total;
+                                self.sfx(SfxKind::Move);
+                            }
+                        }
+                        Key::Left | Key::Right => {
+                            game = 1 - game;
+                            self.sfx(SfxKind::Move);
+                            self.say(if game == 0 { "Tic Tac Toe" } else { "Connect Four" });
+                        }
+                        Key::Enter => {
+                            if sel < ins {
+                                join_code = Some(invites[sel].code.clone());
+                            } else if sel < ins + friends.len() {
+                                make_invite = Some(friends[sel - ins].code.clone());
+                            } else {
+                                go_friends = true;
+                            }
+                        }
+                        Key::R => fetch_inv = true,
+                        Key::Backspace | Key::Escape => go_friends = true,
+                        _ => {}
+                    }
+                    if !go_friends && k != Key::Enter {
+                        let s = if sel < ins {
+                            let iv = &invites[sel];
+                            format!("{} of {}. {} invites you to {}. Press Enter to join.", sel + 1, total, iv.host, if iv.game == "c4" { "Connect Four" } else { "Tic Tac Toe" })
+                        } else if sel < ins + friends.len() {
+                            let f = &friends[sel - ins];
+                            format!("{} of {}. Invite {} to {}. Left and Right change the game. Press Enter to make a room.", sel + 1, total, f.username, if game == 0 { "Tic Tac Toe" } else { "Connect Four" })
+                        } else {
+                            "Back to Friends.".to_string()
+                        };
+                        self.say(&s);
+                    }
+                    new_sel = sel;
+                }
+                if let (Some(mv), Some(r), Some((base, token))) = (move_to, room.as_ref(), signed.clone()) {
+                    let (code, tx) = (r.code.clone(), self.tx.clone());
+                    std::thread::spawn(move || {
+                        let res = cloud::room_move(&base, &token, &code, mv);
+                        let _ = tx.send(BgMsg::OnlineRoom(res));
+                    });
+                }
+                if let Some(code) = join_code {
+                    if let Some((base, token)) = signed.clone() {
+                        busy = true;
+                        msg.clear();
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || {
+                            let res = cloud::room_join(&base, &token, &code);
+                            let _ = tx.send(BgMsg::OnlineRoom(res));
+                        });
+                    }
+                }
+                if let Some(fcode) = make_invite {
+                    if let Some((base, token)) = signed.clone() {
+                        busy = true;
+                        msg.clear();
+                        self.sfx(SfxKind::Select);
+                        self.say("Making a room.");
+                        let g = if game == 0 { "ttt" } else { "c4" }.to_string();
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || {
+                            let res = cloud::room_create(&base, &token, &g, &fcode);
+                            let _ = tx.send(BgMsg::OnlineCreated(res));
+                        });
+                    }
+                }
+                if leave {
+                    if let (Some(r), Some((base, token))) = (room.as_ref(), signed) {
+                        let (code, tx) = (r.code.clone(), self.tx.clone());
+                        std::thread::spawn(move || {
+                            let _ = cloud::room_leave(&base, &token, &code);
+                        });
+                    }
+                    self.say("Room closed. Choose a friend or an invitation.");
+                    self.screen = Screen::Online { sel: 0, game, room: None, invites, msg: String::new(), busy: false };
+                    return;
+                }
+                if go_friends {
+                    self.sfx(SfxKind::Back);
+                    self.say("Friends.");
+                    self.screen = Screen::Friends { sel: 0, loading: false, err: String::new() };
+                    return;
+                }
+                if fetch_inv {
+                    if let Some((base, token)) = signed.clone() {
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || {
+                            let r = cloud::online_invites(&base, &token);
+                            let _ = tx.send(BgMsg::OnlineInvites(r));
+                        });
+                    }
+                }
+                sel = new_sel;
+                self.screen = Screen::Online { sel, game, room, invites, msg, busy };
+            }
+            Screen::VoiceCall { friend, status } => {
+                match k {
+                    Key::Escape | Key::Backspace => {
+                        self.stop_voice();
+                        self.sfx(SfxKind::Back);
+                        self.say("Call ended.");
+                        self.screen = Screen::Friends { sel: 0, loading: false, err: String::new() };
+                    }
+                    _ => {}
+                }
+                if let Screen::VoiceCall { .. } = &self.screen {
+                    self.screen = Screen::VoiceCall { friend, status };
                 }
             }
             Screen::CloudAuth { mut mode, mut email, mut password, mut username, mut field, busy, mut err } => {
@@ -4982,6 +5407,7 @@ impl App {
             Screen::ShopWizard { .. }
                 | Screen::Shop { .. }
                 | Screen::FreeShop { .. }
+                | Screen::PluginStore { .. }
                 | Screen::Popular { .. }
                 | Screen::Search { .. }
                 | Screen::ManualForm { .. }
@@ -5000,8 +5426,8 @@ impl App {
                 if let Some(st) = steps.get(*step) {
                     phase = match st {
                         SetupStep::AccountId | SetupStep::AccountType => 1,
-                        SetupStep::Email => 2,
-                        SetupStep::Password => 3,
+                        SetupStep::AccountForm => 2,
+                        SetupStep::Pin => 3,
                         SetupStep::Complete if *acct == 1 => 4,
                         _ => 0,
                     };
@@ -5207,12 +5633,35 @@ impl App {
                                 if matches!(self.screen, Screen::CloudAuth { .. }) {
                                     let _ = mode;
                                     self.screen = Screen::AccountSettings { sel: 0 };
+                                } else if let Screen::Setup { step, acct, abusy, afield, err: serr, .. } = &mut self.screen {
+                                    *abusy = false;
+                                    *afield = 0;
+                                    serr.clear();
+                                    if *acct == 1 {
+                                        let total = self.mode.map(|mm| setup_steps(mm).len()).unwrap_or(1);
+                                        if *step + 1 < total {
+                                            *step += 1;
+                                        }
+                                    }
+                                    let copy = match &self.screen {
+                                        Screen::Setup { step, lang, region, aspect, name, account_id, acct, email, pass, pin, pin2, net, .. } => {
+                                            Some((*step, *lang, *region, *aspect, name.clone(), account_id.clone(), *acct, email.clone(), pass.clone(), pin.clone(), pin2.clone(), *net))
+                                        }
+                                        _ => None,
+                                    };
+                                    if let (Some((step, lang, region, aspect, name, account_id, acct, email, pass, pin, pin2, net)), Some(mm)) = (copy, self.mode) {
+                                        let msg = self.setup_say(mm, step, lang, region, aspect, &name, &account_id, acct, &email, &pass, &pin, &pin2, net);
+                                        self.say(&msg);
+                                    }
                                 }
                             }
                             Err(e) => {
                                 self.sfx(SfxKind::Error);
                                 if let Screen::CloudAuth { busy, err, .. } = &mut self.screen {
                                     *busy = false;
+                                    *err = e.clone();
+                                } else if let Screen::Setup { abusy, err, .. } = &mut self.screen {
+                                    *abusy = false;
                                     *err = e.clone();
                                 }
                                 self.say(&e);
@@ -5320,6 +5769,152 @@ impl App {
                         self.say(&s);
                     }
                 },
+                BgMsg::PluginStore(res) => match res {
+                    Ok(list) => {
+                        let n = list.len();
+                        self.plugin_store = list;
+                        if let Screen::PluginStore { loading, err, sel, .. } = &mut self.screen {
+                            *loading = false;
+                            err.clear();
+                            if *sel >= n && n > 0 {
+                                *sel = n - 1;
+                            }
+                        }
+                        self.say(&format!("Plugin Store. {} plugins. Up and Down to choose, Enter to install.", n));
+                    }
+                    Err(e) => {
+                        self.sfx(SfxKind::Error);
+                        if let Screen::PluginStore { loading, err, .. } = &mut self.screen {
+                            *loading = false;
+                            *err = e.clone();
+                        }
+                        self.say(&format!("Plugin Store failed. {}", e));
+                    }
+                },
+                BgMsg::VoiceIncoming(res) => match res {
+                    Ok(Some((id, from))) => {
+                        self.incoming_call = Some((id, from.clone()));
+                        self.sfx(SfxKind::Notify);
+                        self.say(&format!("Incoming voice call from {}. Press Y to answer or N to decline.", from));
+                        self.toast_msg(&format!("Incoming call from {}. Y: answer   N: decline", from));
+                    }
+                    _ => {}
+                },
+                BgMsg::VoiceEvent(msg) => {
+                    if let Some(reason) = msg.strip_prefix("CALL_ENDED:") {
+                        let speak = reason.to_string();
+                        self.voice_active = None;
+                        if matches!(self.screen, Screen::VoiceCall { .. }) {
+                            self.screen = Screen::Friends { sel: 0, loading: false, err: String::new() };
+                        }
+                        if !speak.is_empty() {
+                            self.toast_msg(&speak);
+                            self.say(&speak);
+                        }
+                    } else if !msg.is_empty() {
+                        self.toast_msg(&msg);
+                        self.say(&msg);
+                    }
+                }
+                BgMsg::VoiceStarted(res) => match res {
+                    Ok((id, to)) => {
+                        self.say(&format!("Calling {}. Press Escape to hang up.", to));
+                        self.screen = Screen::VoiceCall { friend: to.clone(), status: "Ringing...".into() };
+                        self.start_voice(id, to, true);
+                    }
+                    Err(e) => {
+                        self.sfx(SfxKind::Error);
+                        let m = format!("Call failed. {}", e);
+                        self.toast_msg(&m);
+                        self.say(&m);
+                    }
+                },
+                BgMsg::VoiceAccepted(id, from) => {
+                    self.start_voice(id, from, false);
+                }
+                BgMsg::OnlineInvites(res) => match res {
+                    Ok(list) => {
+                        let n = list.len();
+                        if let Screen::Online { invites, .. } = &mut self.screen {
+                            *invites = list;
+                        }
+                        if n > 0 {
+                            self.say(&format!("Online games. {} invitations. Up and Down to choose.", n));
+                        }
+                    }
+                    Err(e) => {
+                        if let Screen::Online { msg, .. } = &mut self.screen {
+                            *msg = e.clone();
+                        }
+                        self.say(&format!("Could not get invitations. {}", e));
+                    }
+                },
+                BgMsg::OnlineCreated(res) => match res {
+                    Ok(r) => {
+                        let code = r.code.clone();
+                        let game = r.game.clone();
+                        if let Screen::Online { room, sel, busy, msg, .. } = &mut self.screen {
+                            *room = Some(r);
+                            *sel = 0;
+                            *busy = false;
+                            msg.clear();
+                        }
+                        self.sfx(SfxKind::Notify);
+                        self.say(&format!("Room made. {} Share room code {}. Waiting for your friend to join. Press Escape to leave the room.", if game == "c4" { "Connect Four." } else { "Tic Tac Toe." }, code));
+                    }
+                    Err(e) => {
+                        self.sfx(SfxKind::Error);
+                        if let Screen::Online { busy, msg, .. } = &mut self.screen {
+                            *busy = false;
+                            *msg = e.clone();
+                        }
+                        self.say(&e);
+                    }
+                },
+                BgMsg::OnlineRoom(res) => match res {
+                    Ok(r) => {
+                        let old = if let Screen::Online { room, busy, msg, sel, .. } = &mut self.screen {
+                            let old = room.clone();
+                            let changed_room = old.as_ref().map(|o| o.code != r.code).unwrap_or(true);
+                            *room = Some(r.clone());
+                            *busy = false;
+                            msg.clear();
+                            if changed_room {
+                                *sel = 0;
+                            }
+                            old
+                        } else {
+                            None
+                        };
+                        let old_status = old.as_ref().map(|o| o.status.clone()).unwrap_or_default();
+                        let old_turn = old.as_ref().map(|o| o.turn.clone()).unwrap_or_default();
+                        let gname = if r.game == "c4" { "Connect Four" } else { "Tic Tac Toe" };
+                        if r.status == "playing" && old_status == "waiting" && r.turn != r.you {
+                            self.sfx(SfxKind::Notify);
+                            self.say(&format!("{} started. You are {}. It is your turn. Arrows move, Enter places your mark.", gname, if r.you == "host" { "X" } else { "O" }));
+                        } else if r.status == "host_won" || r.status == "guest_won" || r.status == "draw" {
+                            if r.status != old_status {
+                                let won = (r.status == "host_won" && r.you == "host") || (r.status == "guest_won" && r.you == "guest");
+                                self.sfx(if won { SfxKind::Done } else { SfxKind::Error });
+                                self.say(if r.status == "draw" { "The game is a draw. Press Enter to leave the room." } else if won { "You win! Press Enter to leave the room." } else { "You lose. Press Enter to leave the room." });
+                            }
+                        } else if r.status == "playing" && r.turn == r.you && (old_turn != r.turn || old_status != r.status) {
+                            self.sfx(SfxKind::Notify);
+                            self.say("Your turn.");
+                        }
+                    }
+                    Err(e) => {
+                        self.sfx(SfxKind::Error);
+                        if let Screen::Online { busy, msg, room, .. } = &mut self.screen {
+                            *busy = false;
+                            *msg = e.clone();
+                            if e.contains("not found") || e.contains("closed") {
+                                *room = None;
+                            }
+                        }
+                        self.say(&e);
+                    }
+                },
                 BgMsg::Update(res) => match res {
                     Ok(Some(rel)) => {
                         self.sfx(SfxKind::Notify);
@@ -5405,6 +6000,22 @@ impl App {
         if self.tick % 60 == 0 && matches!(self.screen, Screen::Chat { loading: false, .. }) {
             self.refresh_chat();
         }
+        if self.tick % 60 == 0 && self.incoming_call.is_none() && self.voice_active.is_none() {
+            self.poll_incoming_call();
+        }
+        if self.tick % 30 == 0 {
+            if let Screen::Online { room: Some(r), busy: false, .. } = &self.screen {
+                if r.status == "waiting" || r.status == "playing" {
+                    if let Some((base, token)) = self.cloud_signed_in() {
+                        let (code, tx) = (r.code.clone(), self.tx.clone());
+                        std::thread::spawn(move || {
+                            let res = cloud::room_get(&base, &token, &code);
+                            let _ = tx.send(BgMsg::OnlineRoom(res));
+                        });
+                    }
+                }
+            }
+        }
         // The video window was closed: turn the console music back on.
         if let Some(child) = &mut self.yt_child {
             if let Ok(Some(_)) = child.try_wait() {
@@ -5416,6 +6027,39 @@ impl App {
         }
         if self.tick > self.toast_until {
             self.toast.clear();
+        }
+    }
+
+    fn poll_incoming_call(&mut self) {
+        if self.cloud_busy {
+            return;
+        }
+        let Some((base, token)) = self.cloud_signed_in() else { return };
+        self.cloud_busy = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = cloud::voice_incoming(&base, &token);
+            let _ = tx.send(BgMsg::VoiceIncoming(r));
+        });
+    }
+
+    fn start_voice(&mut self, id: String, friend: String, is_caller: bool) {
+        self.stop_voice();
+        let Some((base, token)) = self.cloud_signed_in() else {
+            self.say("Sign in to cwinsole Network to use voice calls.");
+            return;
+        };
+        if is_caller {
+            self.screen = Screen::VoiceCall { friend, status: "Ringing...".into() };
+        } else {
+            self.screen = Screen::VoiceCall { friend, status: "Connected".into() };
+        }
+        self.voice_active = Some(voice::start(base, token, id, is_caller, self.tx.clone()));
+    }
+
+    fn stop_voice(&mut self) {
+        if let Some(h) = self.voice_active.take() {
+            h.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -5521,6 +6165,7 @@ impl App {
             yt_history: self.yt_store.history.len(),
             yt_favorites_list: &self.yt_store.favorites,
             yt_history_list: &self.yt_store.history,
+            plugin_store: &self.plugin_store,
         };
         ui::draw_screen(&mut self.canvas, &mut self.text, &ctx, &self.screen);
     }
@@ -5982,10 +6627,13 @@ fn preview() -> i32 {
         let shots: Vec<(&str, Screen)> = vec![
             ("home", Screen::Home { sel: 0 }),
             ("home_sel3", Screen::Home { sel: 3 }),
-            ("setup_welcome", Screen::Setup { step: 0, lang: 0, region: 0, aspect: 0, name: String::new(), account_id: String::new(), acct: 0, email: String::new(), pass: String::new(), pin: String::new(), pin2: String::new(), net: 0, err: String::new() }),
-            ("setup_lang", Screen::Setup { step: 2, lang: 0, region: 0, aspect: 0, name: String::new(), account_id: String::new(), acct: 0, email: String::new(), pass: String::new(), pin: String::new(), pin2: String::new(), net: 0, err: String::new() }),
-            ("setup_name", Screen::Setup { step: 6, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 0, email: String::new(), pass: String::new(), pin: String::new(), pin2: String::new(), net: 2, err: String::new() }),
-            ("setup_complete", Screen::Setup { step: 99, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 0, email: String::new(), pass: String::new(), pin: String::new(), pin2: String::new(), net: 2, err: String::new() }),
+            ("setup_welcome", Screen::Setup { step: 0, lang: 0, region: 0, aspect: 0, name: String::new(), account_id: String::new(), acct: 0, email: String::new(), pass: String::new(), user: String::new(), amode: 1, afield: 0, abusy: false, pin: String::new(), pin2: String::new(), net: 0, err: String::new() }),
+            ("setup_lang", Screen::Setup { step: 2, lang: 0, region: 0, aspect: 0, name: String::new(), account_id: String::new(), acct: 0, email: String::new(), pass: String::new(), user: String::new(), amode: 1, afield: 0, abusy: false, pin: String::new(), pin2: String::new(), net: 0, err: String::new() }),
+            ("setup_name", Screen::Setup { step: 6, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 0, email: String::new(), pass: String::new(), user: String::new(), amode: 1, afield: 0, abusy: false, pin: String::new(), pin2: String::new(), net: 2, err: String::new() }),
+            ("setup_account", Screen::Setup { step: 8, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 1, email: "alex@example.com".into(), pass: "secret12".into(), user: "alex".into(), amode: 1, afield: 1, abusy: false, pin: String::new(), pin2: String::new(), net: 2, err: String::new() }),
+            ("setup_account_b", Screen::Setup { step: 10, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 1, email: "alex@example.com".into(), pass: "secret12".into(), user: "alex".into(), amode: 1, afield: 2, abusy: false, pin: String::new(), pin2: String::new(), net: 2, err: String::new() }),
+            ("setup_account_c", Screen::Setup { step: 9, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 1, email: "alex@example.com".into(), pass: "secret12".into(), user: "alex".into(), amode: 1, afield: 3, abusy: false, pin: String::new(), pin2: String::new(), net: 2, err: String::new() }),
+            ("setup_complete", Screen::Setup { step: 99, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 0, email: String::new(), pass: String::new(), user: String::new(), amode: 1, afield: 0, abusy: false, pin: String::new(), pin2: String::new(), net: 2, err: String::new() }),
             ("profiles", Screen::Profiles { sel: 0 }),
             ("profileedit", Screen::ProfileEdit { edit: EditProfile { id: "p1".into(), name: "Alex".into(), account_id: "alex".into(), color: 1, skin: 1, hair: 1, hair_color: 2, eye: 0, shirt: 3 }, field: 0, is_new: false, err: String::new() }),
             ("settings", Screen::Settings { cat: 0, sel: 0 }),

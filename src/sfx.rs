@@ -64,66 +64,164 @@ fn sfx_file(dir: &Path, name: &str) -> Option<PathBuf> {
     }
 }
 
-/// Small WAV files built into the exe. They are used when the exe runs without the
-/// `assets` folder (for example the GitHub release exe on its own).
-const FALLBACK_SFX: [(&str, &[u8]); 10] = [
-    ("fanfare.wav", include_bytes!("../assets/games/sfx/fanfare.wav")),
-    ("item_box.wav", include_bytes!("../assets/games/sfx/item_box.wav")),
-    ("collect.wav", include_bytes!("../assets/games/sfx/collect.wav")),
-    ("item_use.wav", include_bytes!("../assets/games/sfx/item_use.wav")),
-    ("alert.wav", include_bytes!("../assets/games/sfx/alert.wav")),
-    ("gameover.wav", include_bytes!("../assets/games/sfx/gameover.wav")),
-    ("boost.wav", include_bytes!("../assets/games/sfx/boost.wav")),
-    ("lap.wav", include_bytes!("../assets/games/sfx/lap.wav")),
-    ("jump.wav", include_bytes!("../assets/games/sfx/jump.wav")),
-    ("hit.wav", include_bytes!("../assets/games/sfx/hit.wav")),
+/// Real console sound effects built into the exe, per mode. They are used when the exe runs
+/// without the `assets` folder, so the 3DS, Wii and Wii U menus keep their own sounds.
+/// (Never another game's sounds.)
+const EMBED_3DS: [(&str, &[u8]); 14] = [
+    ("start.ogg", include_bytes!("../assets/fallback/3ds/start.ogg")),
+    ("mov.wav", include_bytes!("../assets/fallback/3ds/mov.wav")),
+    ("sel.wav", include_bytes!("../assets/fallback/3ds/sel.wav")),
+    ("back.wav", include_bytes!("../assets/fallback/3ds/back.wav")),
+    ("notify.wav", include_bytes!("../assets/fallback/3ds/notify.wav")),
+    ("error.wav", include_bytes!("../assets/fallback/3ds/error.wav")),
+    ("open.wav", include_bytes!("../assets/fallback/3ds/open.wav")),
+    ("page.wav", include_bytes!("../assets/fallback/3ds/page.wav")),
+    ("done.wav", include_bytes!("../assets/fallback/3ds/done.wav")),
+    ("adjust.wav", include_bytes!("../assets/fallback/3ds/adjust.wav")),
+    ("mii_adjust.wav", include_bytes!("../assets/fallback/3ds/mii_adjust.wav")),
+    ("mii_select.wav", include_bytes!("../assets/fallback/3ds/mii_select.wav")),
+    ("mii_back.wav", include_bytes!("../assets/fallback/3ds/mii_back.wav")),
+    ("mii_color.wav", include_bytes!("../assets/fallback/3ds/mii_color.wav")),
 ];
 
-fn fallback_sounds() -> SoundBank {
-    let dir = std::env::temp_dir().join("cwinsole").join("sfx");
+const EMBED_WII: [(&str, &[u8]); 9] = [
+    ("start.mp3", include_bytes!("../assets/fallback/wii/start.mp3")),
+    ("mov.mp3", include_bytes!("../assets/fallback/wii/mov.mp3")),
+    ("sel.mp3", include_bytes!("../assets/fallback/wii/sel.mp3")),
+    ("back.mp3", include_bytes!("../assets/fallback/wii/back.mp3")),
+    ("notify.mp3", include_bytes!("../assets/fallback/wii/notify.mp3")),
+    ("error.mp3", include_bytes!("../assets/fallback/wii/error.mp3")),
+    ("open.mp3", include_bytes!("../assets/fallback/wii/open.mp3")),
+    ("page.mp3", include_bytes!("../assets/fallback/wii/page.mp3")),
+    ("label.mp3", include_bytes!("../assets/fallback/wii/label.mp3")),
+];
+
+const EMBED_WIIU: [(&str, &[u8]); 7] = [
+    ("start.wav", include_bytes!("../assets/fallback/wiiu/start.wav")),
+    ("cursor.wav", include_bytes!("../assets/fallback/wiiu/cursor.wav")),
+    ("select.wav", include_bytes!("../assets/fallback/wiiu/select.wav")),
+    ("back.wav", include_bytes!("../assets/fallback/wiiu/back.wav")),
+    ("notify.wav", include_bytes!("../assets/fallback/wiiu/notify.wav")),
+    ("error.wav", include_bytes!("../assets/fallback/wiiu/error.wav")),
+    ("extra.wav", include_bytes!("../assets/fallback/wiiu/extra.wav")),
+];
+
+fn write_embed(mode_id: &str, files: &[(&str, &[u8])]) -> Vec<PathBuf> {
+    let dir = std::env::temp_dir().join("cwinsole").join("sfx").join(mode_id);
     let _ = std::fs::create_dir_all(&dir);
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for (name, data) in FALLBACK_SFX.iter() {
+    let mut paths = Vec::new();
+    for (name, data) in files.iter() {
         let p = dir.join(name);
         if !p.is_file() || std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0) != data.len() as u64 {
             let _ = std::fs::write(&p, data);
         }
         paths.push(p);
     }
-    let g = |i: usize| paths.get(i).cloned();
-    SoundBank {
-        start: g(0),
-        mov: g(1),
-        sel: g(2),
-        back: g(3),
-        notify: g(4),
-        error: g(5),
-        open: g(6),
-        page: g(7),
-        done: g(0),
-        adjust: g(8),
-        mii_adjust: g(8),
-        mii_select: g(2),
-        mii_back: g(3),
-        mii_color: g(1),
-        shop_move: g(1),
-        shop_select: g(2),
-        shop_back: g(3),
-        log_move: g(1),
-        log_select: g(2),
-        log_back: g(3),
-        set_move: g(1),
-        set_select: g(2),
-        set_back: g(3),
-        app_banners: Vec::new(),
+    paths
+}
+
+/// The console's own sounds from the exe for a mode (no assets folder needed).
+fn embedded_sounds(mode: Mode) -> SoundBank {
+    match mode {
+        Mode::ThreeDs => {
+            let p = write_embed("3ds", &EMBED_3DS);
+            let g = |i: usize| p.get(i).cloned();
+            SoundBank {
+                start: g(0),
+                mov: g(1),
+                sel: g(2),
+                back: g(3),
+                notify: g(4),
+                error: g(5),
+                open: g(6),
+                page: g(7),
+                done: g(8),
+                adjust: g(9),
+                mii_adjust: g(10),
+                mii_select: g(11),
+                mii_back: g(12),
+                mii_color: g(13),
+                shop_move: g(1),
+                shop_select: g(2),
+                shop_back: g(3),
+                log_move: g(1),
+                log_select: g(2),
+                log_back: g(3),
+                set_move: g(9),
+                set_select: g(9),
+                set_back: g(3),
+                app_banners: Vec::new(),
+            }
+        }
+        Mode::Wii => {
+            let p = write_embed("wii", &EMBED_WII);
+            let g = |i: usize| p.get(i).cloned();
+            SoundBank {
+                start: g(0),
+                mov: g(1),
+                sel: g(2),
+                back: g(3),
+                notify: g(4),
+                error: g(5),
+                open: g(6),
+                page: g(7),
+                done: g(2),
+                adjust: g(7),
+                mii_adjust: g(1),
+                mii_select: g(2),
+                mii_back: g(3),
+                mii_color: g(8),
+                shop_move: g(1),
+                shop_select: g(2),
+                shop_back: g(3),
+                log_move: g(1),
+                log_select: g(2),
+                log_back: g(3),
+                set_move: g(1),
+                set_select: g(2),
+                set_back: g(3),
+                app_banners: Vec::new(),
+            }
+        }
+        Mode::WiiU => {
+            let p = write_embed("wiiu", &EMBED_WIIU);
+            let g = |i: usize| p.get(i).cloned();
+            SoundBank {
+                start: g(0),
+                mov: g(1),
+                sel: g(2),
+                back: g(3),
+                notify: g(4),
+                error: g(5),
+                open: g(2),
+                page: g(1),
+                done: g(6),
+                adjust: g(1),
+                mii_adjust: g(1),
+                mii_select: g(2),
+                mii_back: g(3),
+                mii_color: g(1),
+                shop_move: g(1),
+                shop_select: g(2),
+                shop_back: g(3),
+                log_move: g(1),
+                log_select: g(2),
+                log_back: g(3),
+                set_move: g(1),
+                set_select: g(2),
+                set_back: g(3),
+                app_banners: Vec::new(),
+            }
+        }
     }
 }
 
 pub fn load_sounds(root: &Path, mode: Mode) -> SoundBank {
     let bank = load_sounds_real(root, mode);
-    // No console sounds found: the exe runs without the assets folder. Use the built-in sounds.
-    if bank.start.is_none() && bank.mov.is_none() && bank.sel.is_none() && bank.open.is_none() {
-        return fallback_sounds();
+    // The assets folder is missing or does not have the console sounds: use the console sounds
+    // built into the exe for this mode.
+    if bank.start.is_none() || bank.mov.is_none() || bank.sel.is_none() || bank.open.is_none() {
+        return embedded_sounds(mode);
     }
     bank
 }
@@ -259,7 +357,7 @@ pub fn sfx_ctx_for(screen: &Screen) -> u8 {
         Screen::YtHome { .. } | Screen::YtSearch { .. } | Screen::YtList { .. } => 1,
         Screen::Setup { .. } => 2,
         Screen::Mii { .. } => 3,
-        Screen::ShopWizard { .. } | Screen::Shop { .. } | Screen::FreeShop { .. } | Screen::Popular { .. } | Screen::Search { .. } | Screen::ManualForm { .. } => 4,
+        Screen::ShopWizard { .. } | Screen::Shop { .. } | Screen::FreeShop { .. } | Screen::PluginStore { .. } | Screen::Popular { .. } | Screen::Search { .. } | Screen::ManualForm { .. } => 4,
         Screen::ActivityLog { .. } | Screen::Notifications { .. } => 5,
         Screen::Settings { .. } | Screen::BannerPick { .. } | Screen::InternetSettings { .. } | Screen::Input { .. } | Screen::AccountSettings { .. } => 6,
         Screen::Chat { .. } => 5,

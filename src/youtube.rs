@@ -252,7 +252,9 @@ pub fn download(
     if let Some(d) = dest.parent() {
         fs::create_dir_all(d).map_err(|e| format!("Could not make the video folder: {}", e))?;
     }
-    let part = dest.with_extension("part");
+    // yt-dlp adds the final file extension to the output name. End the name with ".mp4"
+    // so the merged file keeps the exact path that we rename below.
+    let part = dest.with_extension("part.mp4");
     let _ = fs::remove_file(&part);
     let mut cmd = Command::new(ytdlp);
     cmd.args([

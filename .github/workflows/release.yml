@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
-        run: cargo build --release --bin cwinsole --bin cwinsole-kart --bin cwinsole-mushroom
+        run: cargo build --release --bin cwinsole --bin cwinsole-kart --bin cwinsole-mushroom --bin cwinsole-dsbook --bin cwinsole-dice --bin cwinsole-notepad
       - name: Package
         shell: bash
         run: |
@@ -24,6 +24,9 @@ jobs:
           cp target/release/cwinsole.exe dist/cwinsole.exe
           cp target/release/cwinsole-kart.exe dist/cwinsole-kart.exe
           cp target/release/cwinsole-mushroom.exe dist/cwinsole-mushroom.exe
+          cp target/release/cwinsole-dsbook.exe dist/cwinsole-dsbook.exe
+          cp target/release/cwinsole-dice.exe dist/cwinsole-dice.exe
+          cp target/release/cwinsole-notepad.exe dist/cwinsole-notepad.exe
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -31,4 +34,7 @@ jobs:
             dist/cwinsole.exe
             dist/cwinsole-kart.exe
             dist/cwinsole-mushroom.exe
+            dist/cwinsole-dsbook.exe
+            dist/cwinsole-dice.exe
+            dist/cwinsole-notepad.exe
           generate_release_notes: true

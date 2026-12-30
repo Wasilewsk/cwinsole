@@ -95,9 +95,9 @@ pub fn run() -> i32 {
             let a1 = pname(&app);
             set_step(&mut app, SetupStep::AccountType, 1);
             let a2 = pname(&app);
-            set_step(&mut app, SetupStep::Email, 1);
+            set_step(&mut app, SetupStep::AccountForm, 1);
             let a3 = pname(&app);
-            set_step(&mut app, SetupStep::Password, 1);
+            set_step(&mut app, SetupStep::Pin, 1);
             let a4 = pname(&app);
             set_step(&mut app, SetupStep::Complete, 1);
             let a5 = pname(&app);
