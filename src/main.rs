@@ -27,7 +27,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // ---------------- helpers ----------------
 
@@ -2896,8 +2896,9 @@ impl App {
                             net = 1;
                             self.say("Testing your Internet connection.");
                             self.start_net_test();
-                            stay = true;
                         }
+                        // No other key advances a setup step: only Enter continues.
+                        stay = true;
                     }
                     Key::Backspace => {
                         err.clear();
@@ -3015,6 +3016,8 @@ impl App {
                                 _ => {}
                             }
                         }
+                        // Unhandled keys do nothing. They must never skip a setup step.
+                        stay = true;
                     }
                 }
                 if stay {
@@ -6347,6 +6350,146 @@ fn profile_field_say(e: &EditProfile, field: usize) -> String {
     }
 }
 
+// ---------------- gamepad (XInput) ----------------
+
+// Controllers on Windows are read with XInput, the same API that Xbox controllers use.
+// A controller press is sent to the app as a key press, so it works on every screen.
+#[repr(C)]
+struct XInputGamepad {
+    buttons: u16,
+    left_trigger: u8,
+    right_trigger: u8,
+    thumb_lx: i16,
+    thumb_ly: i16,
+    thumb_rx: i16,
+    thumb_ry: i16,
+}
+
+#[repr(C)]
+struct XInputState {
+    packet_number: u32,
+    gamepad: XInputGamepad,
+}
+
+type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
+
+struct Gamepad {
+    get_state: XInputGetStateFn,
+    _lib: libloading::Library,
+    prev_buttons: [u16; 4],
+    prev_dir: [u8; 4],
+    repeat_at: Instant,
+}
+
+fn axis_key(dir: u8) -> Option<Key> {
+    match dir {
+        1 => Some(Key::Up),
+        2 => Some(Key::Down),
+        3 => Some(Key::Left),
+        4 => Some(Key::Right),
+        _ => None,
+    }
+}
+
+impl Gamepad {
+    fn new() -> Option<Gamepad> {
+        let lib = unsafe {
+            libloading::Library::new("xinput1_4.dll")
+                .or_else(|_| libloading::Library::new("xinput9_1_0.dll"))
+                .ok()?
+        };
+        let get_state = unsafe {
+            let sym = lib.get::<XInputGetStateFn>(b"XInputGetState\0").ok()?;
+            *sym
+        };
+        Some(Gamepad {
+            get_state,
+            _lib: lib,
+            prev_buttons: [0; 4],
+            prev_dir: [0; 4],
+            repeat_at: Instant::now(),
+        })
+    }
+
+    fn poll(&mut self, app: &mut App) {
+        let now = Instant::now();
+        for i in 0..4u32 {
+            let mut st = XInputState {
+                packet_number: 0,
+                gamepad: XInputGamepad {
+                    buttons: 0,
+                    left_trigger: 0,
+                    right_trigger: 0,
+                    thumb_lx: 0,
+                    thumb_ly: 0,
+                    thumb_rx: 0,
+                    thumb_ry: 0,
+                },
+            };
+            let ok = unsafe { (self.get_state)(i, &mut st) } == 0;
+            let idx = i as usize;
+            if !ok {
+                self.prev_buttons[idx] = 0;
+                self.prev_dir[idx] = 0;
+                continue;
+            }
+            let b = st.gamepad.buttons;
+            let pressed = b & !self.prev_buttons[idx];
+            self.prev_buttons[idx] = b;
+            // A = Enter, B = Back, X = R, Y = Escape, Start = Enter,
+            // D-pad = arrows, left stick = arrows, LB/RB = previous/next music track.
+            let map: [(u16, Key); 12] = [
+                (0x1000, Key::Enter),
+                (0x0010, Key::Enter),
+                (0x2000, Key::Backspace),
+                (0x4000, Key::R),
+                (0x8000, Key::Escape),
+                (0x0001, Key::Up),
+                (0x0002, Key::Down),
+                (0x0004, Key::Left),
+                (0x0008, Key::Right),
+                (0x0100, Key::PageUp),
+                (0x0200, Key::PageDown),
+                (0x0040, Key::Enter),
+            ];
+            for (mask, k) in map {
+                if pressed & mask != 0 {
+                    app.handle_key(k, false);
+                }
+            }
+            // Left stick moves through menus. It starts at once, then repeats while held.
+            let lx = st.gamepad.thumb_lx as i32;
+            let ly = st.gamepad.thumb_ly as i32;
+            let dead = 12000;
+            let dir = if lx > dead && lx.abs() >= ly.abs() {
+                4
+            } else if lx < -dead && lx.abs() >= ly.abs() {
+                3
+            } else if ly > dead {
+                1
+            } else if ly < -dead {
+                2
+            } else {
+                0
+            };
+            if dir != self.prev_dir[idx] {
+                self.prev_dir[idx] = dir;
+                if let Some(k) = axis_key(dir) {
+                    app.handle_key(k, false);
+                }
+                if dir != 0 {
+                    self.repeat_at = now + Duration::from_millis(350);
+                }
+            } else if dir != 0 && now >= self.repeat_at {
+                if let Some(k) = axis_key(dir) {
+                    app.handle_key(k, false);
+                }
+                self.repeat_at = now + Duration::from_millis(160);
+            }
+        }
+    }
+}
+
 // ---------------- main ----------------
 
 fn selftest() -> i32 {
@@ -6437,8 +6580,23 @@ fn selftest() -> i32 {
             }
             Mode::WiiU => sfx::collect_tracks(&a.join("wiiu/soundtrack"), &mut expected_home),
         }
-        let mut expected_eshop = Vec::new();
-        sfx::collect_tracks(&a.join("eshop/soundtrack"), &mut expected_eshop);
+        let ename = |p: &PathBuf| p.file_name().map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let expected_eshop: Vec<PathBuf> = match m {
+            Mode::ThreeDs => {
+                let mut v = Vec::new();
+                sfx::collect_tracks(&a.join("eshop/soundtrack"), &mut v);
+                v
+            }
+            Mode::Wii => {
+                let mut v: Vec<PathBuf> = expected_home.iter().filter(|p| ename(p).contains("shop channel")).cloned().collect();
+                if let Some(i) = v.iter().position(|p| ename(p).contains("main theme")) {
+                    let p = v.remove(i);
+                    v.insert(0, p);
+                }
+                v
+            }
+            Mode::WiiU => expected_home.iter().filter(|p| ename(p).contains("wagonu")).cloned().collect(),
+        };
         let (home_tracks, eshop_tracks, setup_tracks, settings_tracks) = build_playlists(root, m);
         let pl_ok = !home_tracks.is_empty()
             && !eshop_tracks.is_empty()
@@ -6456,13 +6614,21 @@ fn selftest() -> i32 {
         let lname = |p: &PathBuf| p.file_name().map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let hfirst = home_tracks.first().map(&lname).unwrap_or_default();
         let sfirst = settings_tracks.first().map(&lname).unwrap_or_default();
+        let efirst = eshop_tracks.first().map(&lname).unwrap_or_default();
         match m {
             Mode::ThreeDs => {
                 check("3DS home starts with Home Menu - Main Theme", hfirst == "home menu - main theme.mp3", &hfirst);
                 check("3DS settings start with System Settings - Main Theme", sfirst == "system settings - main theme.mp3", &sfirst);
+                check("3DS eShop uses 3DS eShop music", efirst.contains("eshop - menu"), &efirst);
             }
-            Mode::Wii => check("Wii home starts with Wii Menu", hfirst.contains("wii menu"), &hfirst),
-            Mode::WiiU => check("Wii U home starts with the Wii U Menu music", hfirst.contains("bgm_wood_main") || hfirst.contains("top_menu"), &hfirst),
+            Mode::Wii => {
+                check("Wii home starts with Wii Menu", hfirst.contains("wii menu"), &hfirst);
+                check("Wii Shop uses Wii Shop Channel music", efirst.contains("shop channel"), &efirst);
+            }
+            Mode::WiiU => {
+                check("Wii U home starts with the Wii U Menu music", hfirst.contains("bgm_wood_main") || hfirst.contains("top_menu"), &hfirst);
+                check("Wii U eShop uses Wii U eShop music", efirst.contains("wagonu"), &efirst);
+            }
         }
         if m == Mode::ThreeDs {
             let first = setup_tracks.first().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -6781,6 +6947,8 @@ fn main() {
         });
     }
 
+    let mut gamepad = Gamepad::new();
+
     while window.is_open() && !app.quit {
         if window.is_key_down(Key::LeftCtrl) && window.is_key_down(Key::Q) {
             break;
@@ -6789,6 +6957,9 @@ fn main() {
         let keys = window.get_keys_pressed(KeyRepeat::Yes);
         for k in keys {
             app.handle_key(k, shift);
+        }
+        if let Some(g) = gamepad.as_mut() {
+            g.poll(&mut app);
         }
         app.update();
         app.render();

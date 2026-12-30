@@ -42,6 +42,10 @@ pub fn run() -> i32 {
     app.handle_key(Key::Enter, false);
     app.update();
     let enter_ok = matches!(app.screen, Screen::Setup { step: 0, .. });
+    // Other keys must not move the setup wizard to the next step. Only Enter continues.
+    app.handle_key(Key::Up, false);
+    app.handle_key(Key::A, false);
+    let no_skip_ok = matches!(app.screen, Screen::Setup { step: 0, .. });
     app.stop_to_chooser(0);
     let mut chooser_ok = down_ok && up_ok && enter_ok;
     for m in Mode::ALL {
@@ -55,6 +59,7 @@ pub fn run() -> i32 {
         }
     };
     report("chooser: Up, Down, Enter and PageDown work".to_string(), chooser_ok);
+    report("setup: other keys do not skip a setup step".to_string(), no_skip_ok);
     chooser_ok = true;
     let _ = chooser_ok;
 

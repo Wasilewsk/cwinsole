@@ -3,3 +3,4 @@
 /worker/node_modules
 /.freebuff
 *.log
+/launch.bat

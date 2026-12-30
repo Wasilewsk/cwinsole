@@ -509,8 +509,29 @@ pub fn build_playlists(root: &Path, mode: Mode) -> (Vec<PathBuf>, Vec<PathBuf>, 
             move_front(&mut home, |n| n.contains("top_menu") && !n.contains("drc"));
         }
     }
-    let mut eshop = Vec::new();
-    collect_tracks(&a.join("eshop/soundtrack"), &mut eshop);
+    // Shop music: each console uses its own shop soundtrack, never another console's.
+    // 3DS: the 3DS eShop menu tracks. Wii: the Wii Shop Channel tracks from the Wii folders.
+    // Wii U: the Wii U eShop track (BGM_WAGONU) from the Wii U soundtrack.
+    let mut eshop: Vec<PathBuf> = Vec::new();
+    match mode {
+        Mode::ThreeDs => collect_tracks(&a.join("eshop/soundtrack"), &mut eshop),
+        Mode::Wii => {
+            for p in &home {
+                if low_name(p).contains("shop channel") && !eshop.contains(p) {
+                    eshop.push(p.clone());
+                }
+            }
+            move_front(&mut eshop, |n| n.contains("main theme"));
+        }
+        Mode::WiiU => {
+            if let Some(p) = find_track(&home, |n| n.contains("wagonu")) {
+                eshop.push(p);
+            }
+        }
+    }
+    if eshop.is_empty() {
+        eshop = home.iter().take(1).cloned().collect();
+    }
     let name_of = |p: &PathBuf| p.file_name().map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let mut setup: Vec<PathBuf> = Vec::new();
     let mut settings: Vec<PathBuf> = Vec::new();

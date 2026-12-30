@@ -25,6 +25,15 @@ The window is drawn by the app, not by Windows controls.
 - Page Down / Page Up: next or previous music track (the app speaks the track name)
 - Ctrl+Q: quit the app
 
+Controllers (XInput, for example an Xbox controller):
+
+- D-pad or left stick: move
+- A or Start: open / confirm / save
+- B: back
+- X: refresh or retry the Internet test
+- Y: Escape
+- LB / RB: previous or next music track
+
 The app speaks through the NVDA controller client. It loads `lib/nvdaControllerClient64.dll` from the project folder first, then looks near the exe and in the NVDA program folder. You can also set the DLL path in Settings. If speech or sound cannot start, the app shows a warning at the bottom of the window and prints it in the console.
 
 ## Mode chooser
@@ -276,11 +285,11 @@ Every music track in `assets/` plays in the app. The app does not loop one song:
 - 3DS: all 637 tracks from `assets/3ds/soundtrack-v6` play as the home menu playlist.
 - Wii: all 26 tracks from `assets/wii/soundtrack` and all 61 tracks from `assets/wii/software-music` play as the Wii Menu playlist.
 - Wii U: all 33 tracks from `assets/wiiu/soundtrack` play as the Wii U Menu playlist.
-- eShop screens in every mode: all 12 tracks from `assets/eshop/soundtrack`.
+- Shop screens use each console's own shop music: the 12 tracks from `assets/eshop/soundtrack` on the 3DS, the Wii Shop Channel tracks from the Wii folders on the Wii, and `BGM_WAGONU_MENU` from the Wii U soundtrack on the Wii U.
 
 Tracks play in order, one after another, and wrap to the start after the last track. Press Page Down or Page Up to change track. The current track shows in Settings (System Settings / Wii Options) and the app speaks its name when you change it.
 
-Each screen has its own music. The first-time setup uses the console's setup or boot music: the 3DS setup tracks (Nintendo Network ID Settings Setup Phase 1-3, Miiverse Setup), the Wii Menu startup tune, and the Wii U boot music. When setup ends, the home menu playlist starts, so the music changes. The eShop screens use the eShop soundtrack, then the home playlist returns when you leave the eShop.
+Each screen has its own music. The first-time setup uses the console's setup or boot music: the 3DS setup tracks (Nintendo Network ID Settings Setup Phase 1-3, Miiverse Setup), the Wii Menu startup tune, and the Wii U boot music. When setup ends, the home menu playlist starts, so the music changes. The shop screens use their own console's shop music, then the home playlist returns when you leave the shop.
 
 Sound effects:
 
