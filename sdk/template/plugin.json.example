@@ -1,0 +1,13 @@
+{
+  "name": "My Pack",
+  "games": [
+    {
+      "id": "my-game",
+      "title": "My Game",
+      "description": "A short accessible game. Left and Right move, Enter acts, Escape quits.",
+      "exe": "my-game.exe",
+      "url": "https://github.com/you/my-game/releases/latest/download/my-game.exe",
+      "banner": "my-game.png"
+    }
+  ]
+}

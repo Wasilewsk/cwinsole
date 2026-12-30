@@ -1,0 +1,34 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --bin cwinsole --bin cwinsole-kart --bin cwinsole-mushroom
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/cwinsole.exe dist/cwinsole.exe
+          cp target/release/cwinsole-kart.exe dist/cwinsole-kart.exe
+          cp target/release/cwinsole-mushroom.exe dist/cwinsole-mushroom.exe
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/cwinsole.exe
+            dist/cwinsole-kart.exe
+            dist/cwinsole-mushroom.exe
+          generate_release_notes: true

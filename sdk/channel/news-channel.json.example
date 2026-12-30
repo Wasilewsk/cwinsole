@@ -1,0 +1,13 @@
+{
+  "name": "News Pack",
+  "games": [
+    {
+      "id": "news-channel",
+      "title": "News Channel",
+      "description": "Read three short news stories. Up and Down choose a story. Enter reads it. Escape goes back.",
+      "exe": "news-channel.exe",
+      "url": "https://github.com/you/news-channel/releases/latest/download/news-channel.exe",
+      "banner": "news-channel.png"
+    }
+  ]
+}

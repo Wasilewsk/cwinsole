@@ -1,0 +1,12 @@
+name = "cwinsole-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Create the storage with:  wrangler kv namespace create KV
+# Then paste the id from the output below (replace REPLACE_WITH_YOUR_KV_NAMESPACE_ID).
+[[kv_namespaces]]
+binding = "KV"
+id = "b1c981f37bf64b1088c3848e664d5cf8"
+
+[vars]
+ALLOWED_ORIGIN = "*"
