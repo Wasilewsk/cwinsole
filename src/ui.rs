@@ -24,6 +24,7 @@ pub fn home_cols(mode: Mode) -> usize {
         Mode::ThreeDs => 4,
         Mode::Wii => 4,
         Mode::WiiU => 5,
+        Mode::Ps1 => 4,
     }
 }
 
@@ -32,6 +33,7 @@ pub fn home_rows(mode: Mode) -> usize {
         Mode::ThreeDs => 2,
         Mode::Wii => 3,
         Mode::WiiU => 3,
+        Mode::Ps1 => 2,
     }
 }
 
@@ -61,6 +63,8 @@ impl<'a> DrawCtx<'a> {
             Mode::ThreeDs => [rgb(230, 0, 18), rgb(0, 145, 210), rgb(0, 166, 81), rgb(245, 166, 35)][idx],
             Mode::Wii => [rgb(0, 148, 222), rgb(60, 170, 90), rgb(255, 112, 67), rgb(140, 90, 200)][idx],
             Mode::WiiU => [rgb(0, 170, 220), rgb(230, 0, 18), rgb(0, 166, 81), rgb(245, 166, 35)][idx],
+            // PlayStation: classic blue with red, green and yellow accents.
+            Mode::Ps1 => [rgb(0, 112, 204), rgb(214, 40, 50), rgb(0, 150, 90), rgb(240, 170, 30)][idx],
         }
     }
 
@@ -138,6 +142,20 @@ fn palette(ctx: &DrawCtx) -> Pal {
             accent,
             light: false,
         },
+        // PlayStation: dark grey-blue background, light text.
+        Mode::Ps1 => Pal {
+            top: rgb(26, 28, 38),
+            bottom: rgb(48, 56, 78),
+            panel: rgb(32, 36, 50),
+            panel_edge: rgb(74, 84, 108),
+            item: rgb(42, 46, 62),
+            item_sel: rgb(60, 72, 100),
+            text: rgb(244, 246, 250),
+            sub: rgb(170, 180, 198),
+            hint: rgb(162, 174, 194),
+            accent,
+            light: false,
+        },
     }
 }
 
@@ -199,6 +217,10 @@ fn draw_bg(c: &mut Canvas, ctx: &DrawCtx, p: &Pal) {
                 }
                 k += 84;
             }
+        }
+        Some(Mode::Ps1) => {
+            c.gradient_v(p.top, p.bottom);
+            pattern_squares(c, -18, -10, W as i32, H as i32, 64, 16, rgb(34, 38, 52), 12);
         }
         None => {
             c.gradient_v(rgb(14, 22, 34), rgb(28, 46, 68));
@@ -434,14 +456,15 @@ fn draw_choose(c: &mut Canvas, t: &mut Text, sel: usize) {
     c.gradient_v(rgb(12, 20, 32), rgb(26, 44, 66));
     t.draw_centered(c, W as f32 / 2.0, 48.0, "cwinsole", 64.0, rgb(240, 245, 255));
     t.draw_centered(c, W as f32 / 2.0, 124.0, "Turn your Windows PC into a console", 24.0, rgb(170, 195, 220));
-    let items: [(&str, &str, u32); 4] = [
+    let items: [(&str, &str, u32); 5] = [
         ("Nintendo 3DS", "Dual screen HOME Menu, eShop, Mii Maker, Weather", rgb(230, 0, 18)),
         ("Nintendo Wii", "Wii Menu channels, Wii Shop, Mii Channel, Forecast", rgb(0, 160, 233)),
         ("Nintendo Wii U", "Wii U Menu tiles, eShop, Mii Maker, profiles", rgb(0, 154, 199)),
+        ("Sony PlayStation", "PlayStation menu, PlayStation Store, Character Maker, profiles", rgb(0, 100, 190)),
         ("Reset data", "Delete mode data or all data", rgb(110, 110, 125)),
     ];
     for (i, (name, desc, color)) in items.iter().enumerate() {
-        let y = 190 + i as i32 * 106;
+        let y = 160 + i as i32 * 98;
         let selected = i == sel;
         c.round_rect(190, y, 900, 88, 18, if selected { rgb(40, 56, 78) } else { rgb(26, 38, 54) });
         c.round_rect(190, y, 16, 88, 8, *color);
@@ -460,11 +483,12 @@ fn draw_reset(c: &mut Canvas, t: &mut Text, sel: usize) {
         "Reset Nintendo 3DS data",
         "Reset Nintendo Wii data",
         "Reset Nintendo Wii U data",
+        "Reset Sony PlayStation data",
         "Reset all data",
         "Back",
     ];
     for (i, l) in labels.iter().enumerate() {
-        let y = 200 + i as i32 * 78;
+        let y = 170 + i as i32 * 72;
         let selected = i == sel;
         c.round_rect(320, y, 640, 62, 14, if selected { rgb(50, 66, 90) } else { rgb(30, 42, 60) });
         if selected {
@@ -536,7 +560,70 @@ fn draw_home(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, _p: &Pal, sel: usize) 
         Mode::ThreeDs => draw_home_3ds(c, t, ctx, &items, sel),
         Mode::Wii => draw_home_wii(c, t, ctx, &items, sel),
         Mode::WiiU => draw_home_wiiu(c, t, ctx, &items, sel),
+        Mode::Ps1 => draw_home_ps1(c, t, ctx, &items, sel),
     }
+}
+
+// ---------------- HOME: Sony PlayStation ----------------
+
+fn draw_home_ps1(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, items: &[HomeItem], sel: usize) {
+    let accent = ctx.accent();
+    let per = home_cols(Mode::Ps1) * home_rows(Mode::Ps1);
+    let page = sel / per;
+    let pages = (items.len() + per - 1) / per;
+    let pstart = page * per;
+    let pend = (pstart + per).min(items.len());
+    let white = rgb(244, 246, 250);
+    let sub = rgb(174, 184, 202);
+
+    // Top bar: PlayStation name, current profile, clock.
+    t.draw(c, 48.0, 24.0, "PlayStation", 38.0, white);
+    let prof = ctx.profile();
+    draw_avatar(c, W as i32 - 250, 30, 22, prof, rgb(0, 112, 204));
+    t.draw(c, (W as i32 - 215) as f32, 26.0, &ctx.player(), 22.0, white);
+    t.draw_right(c, (W - 40) as f32, 22.0, &time_hms(), 30.0, white);
+    t.draw_right(c, (W - 40) as f32, 56.0, &long_date(), 15.0, sub);
+
+    // Tiles 4 x 2.
+    let cols = home_cols(Mode::Ps1);
+    let tw = 248;
+    let th = 116;
+    let gx = 28;
+    let gy = 14;
+    let grid_w = cols as i32 * tw + (cols as i32 - 1) * gx;
+    let x0 = (W as i32 - grid_w) / 2;
+    let y0 = 104;
+    for (k, i) in (pstart..pend).enumerate() {
+        let col = (k % cols) as i32;
+        let row = (k / cols) as i32;
+        let x = x0 + col * (tw + gx);
+        let y = y0 + row * (th + gy);
+        let it = &items[i];
+        let selected = i == sel;
+        c.round_rect(x, y, tw, th, 12, rgb(40, 46, 64));
+        c.round_rect(x + 4, y + 4, 62, th - 8, 9, crate::lerp_shade(it.color, 0.6));
+        if let Some(img) = home_banner(ctx, it) {
+            blit_fit(c, img, x + 7, y + 7, 56, th - 14);
+        } else {
+            glyph(c, x + 8, y + (th - 54) / 2, 54, it.app, it.color);
+        }
+        t.draw(c, (x + 76) as f32, (y + 26) as f32, &it.title, 17.0, white);
+        if selected {
+            c.round_frame(x - 4, y - 4, tw + 8, th + 8, 14, accent, 4);
+        }
+    }
+
+    // Selected description at the bottom.
+    let cur = &items[sel];
+    let iy = 544;
+    c.round_rect(60, iy, W as i32 - 120, 92, 14, rgb(28, 32, 46));
+    c.round_frame(60, iy, W as i32 - 120, 92, 14, rgb(74, 84, 108), 2);
+    t.draw(c, 84.0, (iy + 12) as f32, &cur.title, 26.0, white);
+    let short = if cur.desc.len() > 96 { format!("{}...", &cur.desc[..96]) } else { cur.desc.clone() };
+    t.draw(c, 84.0, (iy + 50) as f32, &short, 16.0, sub);
+
+    draw_hints(c, t, 64.0, (H - 40) as f32, "Arrows: move   Enter: open   Backspace: mode select", sub);
+    t.draw_right(c, (W - 64) as f32, (H - 40) as f32, &format!("PlayStation Menu   Page {} of {}", page + 1, pages.max(1)), 16.0, sub);
 }
 
 fn draw_home_3ds(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, items: &[HomeItem], sel: usize) {
@@ -1168,9 +1255,11 @@ fn draw_setup(
             t.draw_centered(c, cx as f32, 657.0, "Left / Right: change   Enter: next   Backspace: back   Escape: mode select", 18.0, rgb(84, 96, 114));
         }
         // ============ Wii U style: white card on the dark blue Wii U background ============
-        Mode::WiiU => {
+        // The PlayStation setup uses the same card layout with PlayStation text.
+        Mode::WiiU | Mode::Ps1 => {
+            let ps1 = mode == Mode::Ps1;
             // header
-            t.draw(c, 48.0, 30.0, "Wii U Setup", 36.0, rgb(246, 250, 255));
+            t.draw(c, 48.0, 30.0, if ps1 { "PlayStation Setup" } else { "Wii U Setup" }, 36.0, rgb(246, 250, 255));
             if cur != SetupStep::Welcome && cur != SetupStep::Complete {
                 t.draw_right(c, (W - 48) as f32, 40.0, &format!("Step {} of {}", prog, prog_total), 22.0, rgb(180, 206, 228));
             }
@@ -1180,19 +1269,19 @@ fn draw_setup(
             c.round_rect(250, 100, W as i32 - 500, 10, 5, accent);
             let cx = W as i32 / 2;
             let (title, body): (&str, String) = match cur {
-                SetupStep::Welcome => ("Welcome to Wii U", "Let's set up your Wii U.\nLanguage, country, date and time, TV, Internet and your user.\nPress Enter to begin.".to_string()),
+                SetupStep::Welcome => if ps1 { ("Welcome to PlayStation", "Let's set up your PlayStation.\nLanguage, country, date and time, Internet and your profile.\nPress Enter to begin.".to_string()) } else { ("Welcome to Wii U", "Let's set up your Wii U.\nLanguage, country, date and time, TV, Internet and your user.\nPress Enter to begin.".to_string()) },
                 SetupStep::Language => ("Language", "Choose the language for menus and messages.\nUse Left and Right to change it.".to_string()),
                 SetupStep::Region => ("Country", "Choose your country.\nUse Left and Right to change it.".to_string()),
                 SetupStep::DateTime => ("Date and Time", format!("Today is {}.\nThe time is {}.\ncwinsole uses your Windows date and time.", long_date(), time_hms())),
                 SetupStep::Aspect => ("TV Aspect Ratio", "Choose the shape of your TV screen.\n16:9 is widescreen. 4:3 is standard.".to_string()),
-                SetupStep::Internet => ("Internet Connection", "Let's test your Internet connection.\ncwinsole uses it for eShop, Weather and downloads.".to_string()),
-                SetupStep::ProfileName => ("Create a User", "Make your user on this Wii U.\nType your name with the keyboard.".to_string()),
+                SetupStep::Internet => ("Internet Connection", if ps1 { "Let's test your Internet connection.\ncwinsole uses it for PlayStation Store, Weather and downloads.".to_string() } else { "Let's test your Internet connection.\ncwinsole uses it for eShop, Weather and downloads.".to_string() }),
+                SetupStep::ProfileName => if ps1 { ("Profile", "Make your profile on this PlayStation.\nType your name with the keyboard.".to_string()) } else { ("Create a User", "Make your user on this Wii U.\nType your name with the keyboard.".to_string()) },
                 SetupStep::AccountId => ("cwinsole ID", "Make your local account name.\nUse letters and numbers.\nIt is not a Nintendo Network ID.".to_string()),
                 SetupStep::AccountType => ("cwinsole Account", if acct == 0 { "Local profile only. It stays on this PC.\nLeft and Right change it, Enter continues.".to_string() } else { "Sign in with email for cwinsole Network.\nLeft and Right change it, Enter continues.".to_string() }),
                 SetupStep::AccountForm => ("cwinsole Account", String::new()),
                 SetupStep::Pin => ("PIN", "Keep your profile safe with a 4 digit PIN.\nType 4 digits, then press Enter.\nPress Enter with an empty field to skip.".to_string()),
                 SetupStep::PinConfirm => ("Confirm PIN", "Type the same 4 digit PIN again.\nPress Enter to continue.".to_string()),
-                SetupStep::Complete => ("Setup Complete", "Your Wii U is ready to use!\nPress Enter to open the Wii U Menu.".to_string()),
+                SetupStep::Complete => if ps1 { ("Setup Complete", "Your PlayStation is ready to use!\nPress Enter to open the PlayStation Menu.".to_string()) } else { ("Setup Complete", "Your Wii U is ready to use!\nPress Enter to open the Wii U Menu.".to_string()) },
                 _ => ("", String::new()),
             };
             if cur != SetupStep::AccountForm {
@@ -1237,7 +1326,7 @@ fn draw_setup(
             if !err.is_empty() {
                 t.draw_centered(c, cx as f32, 480.0, err, 20.0, rgb(200, 40, 40));
             }
-            let label = if cur == SetupStep::Complete { "Open the Wii U Menu" } else { "Next" };
+            let label = if cur == SetupStep::Complete { if ps1 { "Open the PlayStation Menu" } else { "Open the Wii U Menu" } } else { "Next" };
             c.round_rect(cx - 150, 520, 300, 54, 27, accent);
             t.draw_centered(c, cx as f32, 532.0, label, 24.0, rgb(255, 255, 255));
             t.draw_centered(c, cx as f32, 662.0, "Left / Right: change   Enter: next   Backspace: back   Escape: mode select", 18.0, rgb(176, 202, 226));
@@ -1259,6 +1348,7 @@ fn draw_profiles(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usiz
         Mode::ThreeDs => "User Profiles",
         Mode::Wii => "Users",
         Mode::WiiU => "User Profiles",
+        Mode::Ps1 => "Profiles",
     };
     draw_header(c, t, ctx, p, title);
     panel(c, 160, 92, W as i32 - 320, 576, p);
@@ -1457,6 +1547,7 @@ fn draw_shop(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize) {
     let mode = ctx.mode.unwrap_or(Mode::ThreeDs);
     let title = match mode {
         Mode::Wii => "Wii Shop Channel",
+        Mode::Ps1 => "PlayStation Store",
         _ => "eShop",
     };
     draw_header(c, t, ctx, p, title);
@@ -1478,7 +1569,7 @@ fn draw_shop(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize) {
     if s.use_manual {
         items.push(("Add a game manually".into(), "Add any program on this PC with your own title and banner".into()));
     }
-    items.push(("eShop setup".into(), "Choose which launchers and sources to use".into()));
+    items.push((format!("{} setup", title), "Choose which launchers and sources to use".into()));
     items.push(("Downloads".into(), format!("{} items", ctx.downloads.len())));
     items.push(("Back to home".into(), "Return to the home menu".into()));
     let sel = sel.min(items.len() - 1);
@@ -1496,7 +1587,13 @@ fn draw_wizard(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, step: usize
     let mode = ctx.mode.unwrap_or(Mode::ThreeDs);
     let title = match mode {
         Mode::Wii => "Wii Shop Channel Setup",
+        Mode::Ps1 => "PlayStation Store Setup",
         _ => "eShop Setup",
+    };
+    let shop = match mode {
+        Mode::Wii => "Wii Shop Channel",
+        Mode::Ps1 => "PlayStation Store",
+        _ => "eShop",
     };
     draw_header(c, t, ctx, p, title);
     panel(c, 140, 92, W as i32 - 280, 576, p);
@@ -1517,7 +1614,7 @@ fn draw_wizard(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, step: usize
         let info = match step {
             0 => {
                 if ctx.cfg.steam_path.trim().is_empty() {
-                    "eShop asks Steam to install games and reads the download progress here.".to_string()
+                    format!("{} asks Steam to install games and reads the download progress here.", shop)
                 } else {
                     format!("Steam folder: {}", ctx.cfg.steam_path)
                 }
@@ -1538,7 +1635,7 @@ fn draw_wizard(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, step: usize
         for (i, l) in lines.iter().enumerate() {
             t.draw(c, 210.0, 190.0 + i as f32 * 46.0, l, 24.0, p.text);
         }
-        t.draw(c, 190.0, 400.0, "Press Enter to save and open the eShop.", 22.0, p.accent);
+        t.draw(c, 190.0, 400.0, &format!("Press Enter to save and open the {}.", shop), 22.0, p.accent);
     }
     list_hints(c, t, p, "Left and Right: choose Yes or No   Enter: next   Backspace: back");
 }
@@ -1679,7 +1776,7 @@ fn draw_plugin_store(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: 
     if !err.is_empty() {
         t.draw_wrapped(c, 180.0, 580.0, err, 17.0, rgb(200, 60, 60), 900.0, 24.0, 2);
     }
-    list_hints(c, t, p, "Up and Down: plugin   Enter: install   R: refresh   Backspace: eShop menu");
+    list_hints(c, t, p, "Up and Down: plugin   Enter: install   R: refresh   Backspace: shop menu");
 }
 
 fn draw_popular(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize) {
@@ -1714,7 +1811,7 @@ fn draw_free_shop(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usi
         let short: String = if desc.chars().count() > 96 { desc.chars().take(93).collect::<String>() + "..." } else { desc.clone() };
         t.draw(c, 202.0, (y + 44) as f32, &short, 16.0, p.sub);
     }
-    list_hints(c, t, p, "Up and Down: choose   Enter: download or play   Backspace: eShop menu");
+    list_hints(c, t, p, "Up and Down: choose   Enter: download or play   Backspace: shop menu");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1800,7 +1897,11 @@ fn draw_weather(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, info: Opti
 #[allow(clippy::too_many_arguments)]
 fn draw_mii(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, name: &str, field: usize, skin: u8, hair: u8, hair_color: u8, eye: u8, shirt: u8, msg: &str) {
     let mode = ctx.mode.unwrap_or(Mode::ThreeDs);
-    let title = if mode == Mode::Wii { "Mii Channel" } else { "Mii Maker" };
+    let title = match mode {
+        Mode::Wii => "Mii Channel",
+        Mode::Ps1 => "Character Maker",
+        _ => "Mii Maker",
+    };
     draw_header(c, t, ctx, p, title);
     panel(c, 60, 92, 560, 576, p);
     let labels = ["Name", "Skin tone", "Hair style", "Hair color", "Eye color", "Shirt color", "Save picture", "Send picture to a friend", "Back"];
@@ -1845,7 +1946,7 @@ const SETTINGS_CATS: [(&str, &str); 6] = [
     ("Console and sound", "Music, sound effects, volume and theme accent"),
     ("Profile and Network ID", "Profile, sign in, cloud server, friends and achievements"),
     ("Internet and Weather", "Windows internet settings, connection test, weather city and key"),
-    ("eShop and downloads", "eShop sources, itch.io key, banners and eShop setup"),
+    ("Shop and downloads", "Shop sources, itch.io key, banners and shop setup"),
     ("System", "Updates, console setup, reset, change mode and exit"),
     ("Advanced", "Steam, Legendary, NVDA DLL and plugins"),
 ];
@@ -1897,12 +1998,12 @@ fn settings_ui_items(ctx: &DrawCtx, cat: usize) -> Vec<(String, String)> {
         ],
         4 => vec![
             ("itch.io API key".into(), secret(&ctx.cfg.itch_api_key)),
-            ("eShop source: Steam".into(), onoff(s.use_steam)),
-            ("eShop source: Epic Games (Legendary)".into(), onoff(s.use_epic)),
-            ("eShop source: itch.io".into(), onoff(s.use_itch)),
-            ("eShop source: Manual add".into(), onoff(s.use_manual)),
+            ("Shop source: Steam".into(), onoff(s.use_steam)),
+            ("Shop source: Epic Games (Legendary)".into(), onoff(s.use_epic)),
+            ("Shop source: itch.io".into(), onoff(s.use_itch)),
+            ("Shop source: Manual add".into(), onoff(s.use_manual)),
             ("Change game banners".into(), "Open".into()),
-            ("Run eShop setup again".into(), "Open".into()),
+            ("Run shop setup again".into(), "Open".into()),
             ("Back".into(), String::new()),
         ],
         5 => vec![
@@ -1927,7 +2028,11 @@ fn settings_ui_items(ctx: &DrawCtx, cat: usize) -> Vec<(String, String)> {
 
 fn draw_settings(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, cat: usize, sel: usize) {
     let mode = ctx.mode.unwrap_or(Mode::ThreeDs);
-    let base_title = if mode == Mode::Wii { "Wii Options" } else { "System Settings" };
+    let base_title = match mode {
+        Mode::Wii => "Wii Options",
+        Mode::Ps1 => "Console Settings",
+        _ => "System Settings",
+    };
     let title = if cat == 0 { base_title.to_string() } else { format!("{} - {}", base_title, SETTINGS_CATS[(cat - 1).min(SETTINGS_CATS.len() - 1)].0) };
     draw_header(c, t, ctx, p, &title);
     panel(c, 90, 92, W as i32 - 180, 576, p);
@@ -2154,7 +2259,7 @@ fn draw_banner_pick(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: u
     let visible = 9;
     let top = if sel >= visible { sel + 1 - visible } else { 0 };
     if labels.len() <= 1 {
-        t.draw(c, 206.0, 128.0, "No games in the library yet. Add a game in the eShop first.", 22.0, p.sub);
+        t.draw(c, 206.0, 128.0, "No games in the library yet. Add a game in the shop first.", 22.0, p.sub);
     }
     for (row_i, i) in (top..len.min(top + visible)).enumerate() {
         let y = 124 + row_i as i32 * 52;
@@ -2169,7 +2274,7 @@ fn draw_downloads(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usi
     draw_header(c, t, ctx, p, "Downloads");
     panel(c, 90, 92, W as i32 - 180, 576, p);
     if ctx.downloads.is_empty() {
-        t.draw(c, 130.0, 128.0, "No downloads yet. Add a game from the eShop.", 24.0, p.sub);
+        t.draw(c, 130.0, 128.0, "No downloads yet. Add a game from the shop.", 24.0, p.sub);
     }
     let sel = if ctx.downloads.is_empty() { 0 } else { sel.min(ctx.downloads.len() - 1) };
     for (i, d) in ctx.downloads.iter().enumerate() {

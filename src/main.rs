@@ -366,6 +366,21 @@ pub(crate) fn setup_steps(mode: Mode) -> Vec<SetupStep> {
             SetupStep::PinConfirm,
             SetupStep::Complete,
         ],
+        // PlayStation setup: language, country, date/time, internet, profile and cwinsole account.
+        Mode::Ps1 => vec![
+            SetupStep::Welcome,
+            SetupStep::Language,
+            SetupStep::Region,
+            SetupStep::DateTime,
+            SetupStep::Internet,
+            SetupStep::ProfileName,
+            SetupStep::AccountId,
+            SetupStep::AccountType,
+            SetupStep::AccountForm,
+            SetupStep::Pin,
+            SetupStep::PinConfirm,
+            SetupStep::Complete,
+        ],
     }
 }
 
@@ -666,6 +681,15 @@ impl App {
         self.nvda.speak(s);
     }
 
+    /// Name of the shop for the current console.
+    fn shop_word(&self) -> &'static str {
+        match self.mode {
+            Some(Mode::Wii) => "Wii Shop Channel",
+            Some(Mode::Ps1) => "PlayStation Store",
+            _ => "eShop",
+        }
+    }
+
     fn toast_msg(&mut self, s: &str) {
         self.toast = s.to_string();
         self.toast_until = self.tick + 180;
@@ -808,6 +832,7 @@ impl App {
                 Mode::ThreeDs => "Welcome to your Nintendo 3DS. This setup helps you choose language, region, date and time, Internet, and your profile. Press Enter to begin.".to_string(),
                 Mode::Wii => "Welcome to your Nintendo Wii. This setup helps you with Health and Safety, language, TV settings, Internet and your profile. Press Enter to begin.".to_string(),
                 Mode::WiiU => "Welcome to your Wii U. Let us set up your language, country, date and time, TV, Internet and your user. Press Enter to begin.".to_string(),
+                Mode::Ps1 => "Welcome to your Sony PlayStation. This setup helps you choose language, region, date and time, Internet, and your profile. Press Enter to begin.".to_string(),
             },
             SetupStep::Safety => "Health and Safety. Take a short break every hour. Stop playing if you feel unwell. Keep the volume low. Press Enter to continue.".to_string(),
             SetupStep::Wrist => "Wrist strap. Put the strap on your wrist before you play. Hold the controller firmly. Press Enter to continue.".to_string(),
@@ -880,6 +905,7 @@ impl App {
                     Mode::ThreeDs => "HOME Menu",
                     Mode::Wii => "Wii Menu",
                     Mode::WiiU => "Wii U Menu",
+                    Mode::Ps1 => "PlayStation Menu",
                 }
             ),
         }
@@ -1058,6 +1084,19 @@ impl App {
                 ("System Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
                 ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
             ],
+            Mode::Ps1 => [
+                ("PlayStation Store", "Search Steam, Epic Games and itch.io. Add games and watch downloads.", rgb(240, 145, 0)),
+                ("Weather", "Show the weather for your city.", rgb(0, 145, 210)),
+                ("Character Maker", "Make a character and save it as a picture.", rgb(0, 166, 81)),
+                ("Profiles", "Switch, create, edit or delete local profiles.", rgb(225, 130, 50)),
+                ("Activity Log", "See launch counts and last played times.", rgb(95, 140, 220)),
+                ("Notifications", "Read your messages and alerts.", rgb(90, 170, 90)),
+                ("Everyone Chat", "Global chat with cwinsole players. Sign in to cwinsole Network to send messages.", rgb(60, 160, 180)),
+                ("Friends", "Friends list and friend codes. Sign in to cwinsole Network to add friends.", rgb(215, 105, 150)),
+                ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
+                ("Console Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
+                ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
+            ],
         }
     }
 
@@ -1134,7 +1173,7 @@ impl App {
         if s.use_manual {
             v.push(("Add a game manually".to_string(), ShopAct::Manual));
         }
-        v.push(("eShop setup".to_string(), ShopAct::Wizard));
+        v.push((format!("{} setup", self.shop_word()), ShopAct::Wizard));
         v.push(("Downloads".to_string(), ShopAct::Downloads));
         v.push(("Back to home".to_string(), ShopAct::Back));
         v
@@ -1145,7 +1184,7 @@ impl App {
             ("Console and sound".into(), "Sound, language, country, screen aspect and date and time".into()),
             ("Profile and Network ID".into(), "Profile, sign in, cloud server, friends and achievements".into()),
             ("Internet and Weather".into(), "Windows internet settings, connection test, weather city and key".into()),
-            ("eShop and downloads".into(), "eShop sources, itch.io key, banners and eShop setup".into()),
+            (format!("{} and downloads", self.shop_word()), format!("{} sources, itch.io key, banners and setup", self.shop_word())),
             ("System".into(), "Console setup, reset, change mode and exit".into()),
             ("Advanced".into(), "Steam, Legendary, NVDA DLL and plugins".into()),
         ]
@@ -1193,12 +1232,12 @@ impl App {
             ],
             4 => vec![
                 ("itch.io API key".into(), secret(&self.cfg.itch_api_key), SettingAct::ItchKey),
-                ("eShop source: Steam".into(), onoff(s.use_steam), SettingAct::ToggleSteam),
-                ("eShop source: Epic Games (Legendary)".into(), onoff(s.use_epic), SettingAct::ToggleEpic),
-                ("eShop source: itch.io".into(), onoff(s.use_itch), SettingAct::ToggleItch),
-                ("eShop source: Manual add".into(), onoff(s.use_manual), SettingAct::ToggleManual),
+                (format!("{} source: Steam", self.shop_word()), onoff(s.use_steam), SettingAct::ToggleSteam),
+                (format!("{} source: Epic Games (Legendary)", self.shop_word()), onoff(s.use_epic), SettingAct::ToggleEpic),
+                (format!("{} source: itch.io", self.shop_word()), onoff(s.use_itch), SettingAct::ToggleItch),
+                (format!("{} source: Manual add", self.shop_word()), onoff(s.use_manual), SettingAct::ToggleManual),
                 ("Change game banners".into(), "Open".into(), SettingAct::PickBanner),
-                ("Run eShop setup again".into(), "Open".into(), SettingAct::RedoEShop),
+                (format!("Run {} setup again", self.shop_word()), "Open".into(), SettingAct::RedoEShop),
                 ("Back".into(), String::new(), SettingAct::Back),
             ],
             5 => vec![
@@ -1457,7 +1496,7 @@ impl App {
     fn start_steam_install(&mut self, appid: &str, title: &str) {
         let allowed = self.data.as_ref().map(|d| d.settings.use_steam).unwrap_or(true);
         if !allowed {
-            self.say("Steam is turned off in eShop setup.");
+                            self.say(&format!("Steam is turned off in {} setup.", self.shop_word()));
             return;
         }
         let id = format!("steam-{}", appid);
@@ -1481,7 +1520,7 @@ impl App {
     fn start_epic_install(&mut self, slug: &str, title: &str) {
         let allowed = self.data.as_ref().map(|d| d.settings.use_epic).unwrap_or(true);
         if !allowed {
-            self.say("Epic Games is turned off in eShop setup.");
+                            self.say(&format!("Epic Games is turned off in {} setup.", self.shop_word()));
             return;
         }
         let Some(leg) = self.legendary_exe() else {
@@ -1518,7 +1557,7 @@ impl App {
     fn start_itch_install(&mut self, game_id: &str, title: &str, url: &str) {
         let allowed = self.data.as_ref().map(|d| d.settings.use_itch).unwrap_or(true);
         if !allowed {
-            self.say("itch.io is turned off in eShop setup.");
+                            self.say(&format!("itch.io is turned off in {} setup.", self.shop_word()));
             return;
         }
         let key = self.cfg.itch_api_key.clone();
@@ -2245,7 +2284,7 @@ impl App {
                     use_itch: s.use_itch,
                     use_manual: s.use_manual,
                 };
-                self.say("eShop setup. Question 1 of 4. Do you have Steam installed? Use Left or Right to choose, then Enter.");
+                self.say(&format!("{} setup. Question 1 of 4. Do you have Steam installed? Use Left or Right to choose, then Enter.", self.shop_word()));
             }
             SettingAct::RedoSetup => {
                 if let Some(d) = &mut self.data {
@@ -2265,7 +2304,7 @@ impl App {
             }
             SettingAct::ResetAll => {
                 self.screen = Screen::Confirm {
-                    msg: "Reset all cwinsole data? All three modes, all games, Miis and settings are deleted.".into(),
+                    msg: "Reset all cwinsole data? All modes, all games, Miis and settings are deleted.".into(),
                     action: ConfirmAct::ResetAll,
                     yes: false,
                 };
@@ -2406,7 +2445,7 @@ impl App {
             use_itch: if s.eshop_setup_done { s.use_itch } else { true },
             use_manual: if s.eshop_setup_done { s.use_manual } else { true },
         };
-        self.say("eShop setup. Question 1 of 4. Do you have Steam installed? Use Left or Right to choose, then Enter.");
+        self.say(&format!("{} setup. Question 1 of 4. Do you have Steam installed? Use Left or Right to choose, then Enter.", self.shop_word()));
     }
 
     // ---------------- key handling ----------------
@@ -2459,26 +2498,26 @@ impl App {
         match sc {
             Screen::Choose { sel } => {
                 let mut sel = sel;
-                let labels = ["Nintendo 3DS mode", "Nintendo Wii mode", "Nintendo Wii U mode", "Reset data"];
+                let labels = ["Nintendo 3DS mode", "Nintendo Wii mode", "Nintendo Wii U mode", "Sony PlayStation mode", "Reset data"];
                 match k {
                     Key::Up | Key::Left => {
-                        sel = (sel + 3) % 4;
+                        sel = (sel + 4) % 5;
                         self.sfx(SfxKind::Move);
                         self.say(labels[sel]);
                         self.screen = Screen::Choose { sel };
                     }
                     Key::Down | Key::Right => {
-                        sel = (sel + 1) % 4;
+                        sel = (sel + 1) % 5;
                         self.sfx(SfxKind::Move);
                         self.say(labels[sel]);
                         self.screen = Screen::Choose { sel };
                     }
                     Key::Enter => {
                         self.sfx(SfxKind::Select);
-                        if sel < 3 {
+                        if sel < 4 {
                             self.start_mode(Mode::ALL[sel]);
                         } else {
-                            self.say("Reset data. Choose 3DS, Wii, Wii U, all data, or back.");
+                            self.say("Reset data. Choose 3DS, Wii, Wii U, PlayStation, all data, or back.");
                             self.screen = Screen::Reset { sel: 0 };
                         }
                     }
@@ -2491,18 +2530,19 @@ impl App {
                     "Reset Nintendo 3DS data",
                     "Reset Nintendo Wii data",
                     "Reset Nintendo Wii U data",
+                    "Reset Sony PlayStation data",
                     "Reset all data",
                     "Back",
                 ];
                 match k {
                     Key::Up | Key::Left => {
-                        sel = (sel + 4) % 5;
+                        sel = (sel + 5) % 6;
                         self.sfx(SfxKind::Move);
                         self.say(labels[sel]);
                         self.screen = Screen::Reset { sel };
                     }
                     Key::Down | Key::Right => {
-                        sel = (sel + 1) % 5;
+                        sel = (sel + 1) % 6;
                         self.sfx(SfxKind::Move);
                         self.say(labels[sel]);
                         self.screen = Screen::Reset { sel };
@@ -2510,7 +2550,7 @@ impl App {
                     Key::Enter => {
                         self.sfx(SfxKind::Select);
                         match sel {
-                            0..=2 => {
+                            0..=3 => {
                                 let m = Mode::ALL[sel];
                                 self.screen = Screen::Confirm {
                                     msg: format!("Reset all data for {}?", m.title()),
@@ -2519,7 +2559,7 @@ impl App {
                                 };
                                 self.say("Are you sure? Left or Right to choose, Enter to confirm.");
                             }
-                            3 => {
+                            4 => {
                                 self.screen = Screen::Confirm {
                                     msg: "Reset all cwinsole data?".into(),
                                     action: ConfirmAct::ResetAll,
@@ -2556,14 +2596,15 @@ impl App {
                 let cols = ui::home_cols(self.mode.unwrap_or(Mode::ThreeDs));
                 let mut moved = false;
                 match k {
+                    // Left and Right stay inside the current row: they never jump to another row.
                     Key::Left => {
-                        if sel > 0 {
+                        if sel % cols != 0 {
                             sel -= 1;
                             moved = true;
                         }
                     }
                     Key::Right => {
-                        if sel + 1 < len {
+                        if sel % cols != cols - 1 && sel + 1 < len {
                             sel += 1;
                             moved = true;
                         }
@@ -2609,7 +2650,7 @@ impl App {
                             HomeApp::EShop => {
                                 let done = self.data.as_ref().map(|d| d.settings.eshop_setup_done).unwrap_or(false);
                                 if done {
-                                    self.say(&format!("eShop. {}", self.shop_summary()));
+                                    self.say(&format!("{}. {}", self.shop_word(), self.shop_summary()));
                                     self.screen = Screen::Shop { sel: 0 };
                                 } else {
                                     self.open_wizard();
@@ -2626,7 +2667,8 @@ impl App {
                                     .as_ref()
                                     .map(|d| d.settings.player_name.clone())
                                     .unwrap_or_else(|| "Player".into());
-                                self.say("Mii Maker. Up and Down choose an item. Left and Right change it. Type letters for the name. Enter saves or sends.");
+                                let mii_name = if self.mode == Some(Mode::Ps1) { "Character Maker" } else { "Mii Maker" };
+                                self.say(&format!("{}. Up and Down choose an item. Left and Right change it. Type letters for the name. Enter saves or sends.", mii_name));
                                 self.screen = Screen::Mii {
                                     name,
                                     field: 0,
@@ -2680,7 +2722,8 @@ impl App {
                                 }
                             }
                             HomeApp::Settings => {
-                                self.say("Settings. Choose a category.");
+                                let set_name = if self.mode == Some(Mode::Ps1) { "Console Settings" } else { "Settings" };
+                                self.say(&format!("{}. Choose a category.", set_name));
                                 self.screen = Screen::Settings { cat: 0, sel: 0 };
                             }
                             HomeApp::Downloads => {
@@ -2700,12 +2743,7 @@ impl App {
                     }
                     Key::Backspace | Key::Escape => {
                         self.sfx(SfxKind::Back);
-                        self.stop_to_chooser(match self.mode {
-                            Some(Mode::ThreeDs) => 0,
-                            Some(Mode::Wii) => 1,
-                            Some(Mode::WiiU) => 2,
-                            None => 0,
-                        });
+                        self.stop_to_chooser(mode_pos(self.mode.unwrap_or(Mode::ThreeDs)));
                         self.say("Choose mode. Use Up and Down, then press Enter.");
                     }
                     _ => self.screen = Screen::Home { sel },
@@ -3434,7 +3472,7 @@ impl App {
                                 d.settings.eshop_setup_done = true;
                             }
                             self.save_mode();
-                            self.say("eShop setup saved. eShop menu.");
+                            self.say(&format!("{} setup saved. {} menu.", self.shop_word(), self.shop_word()));
                             self.screen = Screen::Shop { sel: 0 };
                         }
                     }
@@ -3580,7 +3618,7 @@ impl App {
                     }
                     Key::Backspace | Key::Escape => {
                         self.sfx(SfxKind::Back);
-                        self.say("eShop menu.");
+                                                                self.say(&format!("{} menu.", self.shop_word()));
                         self.screen = Screen::Shop { sel: 0 };
                     }
                     _ => self.screen = Screen::FreeShop { sel },
@@ -3629,7 +3667,7 @@ impl App {
                                     err.clear();
                                     self.sfx(SfxKind::Done);
                                     self.toast_msg(&m);
-                                    self.say(&format!("{} Open the eShop, cwinsole Games to download and play it.", m));
+                                    self.say(&format!("{} Open {}, cwinsole Games to download and play it.", m, self.shop_word()));
                                 }
                                 Err(e) => {
                                     err = e.clone();
@@ -3651,7 +3689,7 @@ impl App {
                     _ => {}
                 }
                 if go_shop {
-                    self.say("eShop menu.");
+                                                            self.say(&format!("{} menu.", self.shop_word()));
                     self.screen = Screen::Shop { sel: 0 };
                 } else if refresh {
                     let base = self.cfg.cloud_url.clone();
@@ -3706,7 +3744,7 @@ impl App {
                     }
                     Key::Backspace | Key::Escape => {
                         self.sfx(SfxKind::Back);
-                        self.say("eShop menu. Search Steam");
+                        self.say(&format!("{} menu. Search Steam", self.shop_word()));
                         self.screen = Screen::Shop { sel: 0 };
                     }
                     _ => self.screen = Screen::Popular { sel },
@@ -3803,7 +3841,7 @@ impl App {
                     }
                 }
                 if go_back {
-                    self.say("eShop menu.");
+                                                            self.say(&format!("{} menu.", self.shop_word()));
                     self.screen = Screen::Shop { sel: 0 };
                 } else if !installed {
                     self.screen = Screen::Search { source, query, items, sel, focus, loading, error };
@@ -4157,7 +4195,7 @@ impl App {
                     }
                 }
                 if go_back {
-                    self.say("eShop menu.");
+                                                            self.say(&format!("{} menu.", self.shop_word()));
                     self.screen = Screen::Shop { sel: 0 };
                 } else {
                     self.screen = Screen::ManualForm { title, path, banner, focus, error };
@@ -5368,7 +5406,7 @@ impl App {
             parts.push("manual add");
         }
         if parts.is_empty() {
-            "No sources are on. Run eShop setup.".to_string()
+            format!("No sources are on. Run {} setup.", self.shop_word())
         } else {
             format!("Sources: {}.", parts.join(", "))
         }
@@ -6304,6 +6342,10 @@ pub(crate) fn lerp_shade(color: u32, t: f32) -> u32 {
     draw::lerp_color(color, 0x000000, 1.0 - t)
 }
 
+pub(crate) fn home_cols_for_test(m: Mode) -> usize {
+    ui::home_cols(m)
+}
+
 pub(crate) fn home_items_for_draw(ctx: &ui::DrawCtx) -> Vec<HomeItem> {
     let mode = ctx.mode.unwrap_or(Mode::ThreeDs);
     let apps = [HomeApp::EShop, HomeApp::Weather, HomeApp::MiiMaker, HomeApp::Profiles, HomeApp::ActivityLog, HomeApp::Notifications, HomeApp::Downloads, HomeApp::Settings, HomeApp::YouTube];
@@ -6339,6 +6381,17 @@ pub(crate) fn home_items_for_draw(ctx: &ui::DrawCtx) -> Vec<HomeItem> {
             ("Notifications", "Read your messages and alerts.", rgb(90, 170, 90)),
             ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
             ("System Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
+            ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
+        ],
+        Mode::Ps1 => [
+            ("PlayStation Store", "Search Steam, Epic Games and itch.io. Add games and watch downloads.", rgb(240, 145, 0)),
+            ("Weather", "Show the weather for your city.", rgb(0, 145, 210)),
+            ("Character Maker", "Make a character and save it as a picture.", rgb(0, 166, 81)),
+            ("Profiles", "Switch, create, edit or delete local profiles.", rgb(225, 130, 50)),
+            ("Activity Log", "See launch counts and last played times.", rgb(95, 140, 220)),
+            ("Notifications", "Read your messages and alerts.", rgb(90, 170, 90)),
+            ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
+            ("Console Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
             ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
         ],
     };
@@ -6902,6 +6955,7 @@ fn selftest() -> i32 {
                 sfx::collect_tracks(&a.join("wii/software-music"), &mut expected_home);
             }
             Mode::WiiU => sfx::collect_tracks(&a.join("wiiu/soundtrack"), &mut expected_home),
+            Mode::Ps1 => sfx::collect_tracks(&a.join("ps1/soundtrack"), &mut expected_home),
         }
         let ename = |p: &PathBuf| p.file_name().map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let expected_eshop: Vec<PathBuf> = match m {
@@ -6919,16 +6973,20 @@ fn selftest() -> i32 {
                 v
             }
             Mode::WiiU => expected_home.iter().filter(|p| ename(p).contains("wagonu")).cloned().collect(),
+            Mode::Ps1 => expected_home.iter().filter(|p| ename(p).contains("store") || ename(p).contains("shop")).cloned().collect(),
         };
         let (home_tracks, eshop_tracks, setup_tracks, settings_tracks) = build_playlists(root, m);
-        let pl_ok = !home_tracks.is_empty()
-            && !eshop_tracks.is_empty()
-            && !setup_tracks.is_empty()
-            && !settings_tracks.is_empty()
-            && home_tracks.len() == expected_home.len()
-            && home_tracks.iter().all(|p| expected_home.contains(p))
-            && eshop_tracks == expected_eshop
-            && home_tracks.iter().chain(eshop_tracks.iter()).chain(setup_tracks.iter()).chain(settings_tracks.iter()).all(|p| p.is_file());
+        // PS1 has no music files yet (the BIOS has no menu music), so its playlists are empty.
+        let pl_empty = m == Mode::Ps1 && home_tracks.is_empty() && eshop_tracks.is_empty() && setup_tracks.is_empty() && settings_tracks.is_empty();
+        let pl_ok = pl_empty
+            || (!home_tracks.is_empty()
+                && !eshop_tracks.is_empty()
+                && !setup_tracks.is_empty()
+                && !settings_tracks.is_empty()
+                && home_tracks.len() == expected_home.len()
+                && home_tracks.iter().all(|p| expected_home.contains(p))
+                && eshop_tracks == expected_eshop
+                && home_tracks.iter().chain(eshop_tracks.iter()).chain(setup_tracks.iter()).chain(settings_tracks.iter()).all(|p| p.is_file()));
         check(
             &format!("music playlist {}", m.short()),
             pl_ok,
@@ -6952,6 +7010,7 @@ fn selftest() -> i32 {
                 check("Wii U home starts with the Wii U Menu music", hfirst.contains("bgm_wood_main") || hfirst.contains("top_menu"), &hfirst);
                 check("Wii U eShop uses Wii U eShop music", efirst.contains("wagonu"), &efirst);
             }
+            Mode::Ps1 => {}
         }
         if m == Mode::ThreeDs {
             let first = setup_tracks.first().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();

@@ -4,7 +4,24 @@
 
 use crate::config::*;
 use crate::nvda::Nvda;
-use crate::{setup_steps, App, Screen, SetupStep};
+use crate::{home_cols_for_test as home_cols, setup_steps, App, HomeApp, Screen, SetupStep};
+
+// Move the Home screen selection to an item index with real key presses (row by row).
+fn home_goto(app: &mut App, target: usize) {
+    app.screen = Screen::Home { sel: 0 };
+    let cols = home_cols(app.mode.unwrap_or(Mode::ThreeDs));
+    let len = app.home_items().len();
+    let target = target.min(len.saturating_sub(1));
+    let mut sel = 0usize;
+    while sel + cols <= target {
+        app.handle_key(Key::Down, false);
+        sel += cols;
+    }
+    while sel < target {
+        app.handle_key(Key::Right, false);
+        sel += 1;
+    }
+}
 use minifb::Key;
 use std::fs;
 use std::path::Path;
@@ -97,7 +114,11 @@ pub fn run() -> i32 {
         app.music_phase = 255;
         app.update();
         let pl_first = app.audio.playlist.first().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        let pl_setup = if m == Mode::ThreeDs {
+        // PS1 has no music files yet: its playlists stay empty.
+        let no_music = m == Mode::Ps1;
+        let pl_setup = if no_music {
+            app.setup_tracks.is_empty() && app.audio.playlist.is_empty()
+        } else if m == Mode::ThreeDs {
             app.audio.playlist.len() == 1 && pl_first.contains("initial setup")
         } else {
             app.audio.playlist.len() == app.setup_tracks.len() && !app.setup_tracks.is_empty()
@@ -226,17 +247,18 @@ pub fn run() -> i32 {
 
         // Music playlists: home playlist has every track, eShop screens switch to the eShop soundtrack.
         app.update();
-        let pl_home = app.audio.playlist.len() == app.home_tracks.len() && !app.home_tracks.is_empty();
+        let pl_home = if no_music { app.home_tracks.is_empty() && app.audio.playlist.is_empty() } else { app.audio.playlist.len() == app.home_tracks.len() && !app.home_tracks.is_empty() };
         let saved_screen = std::mem::replace(&mut app.screen, Screen::Shop { sel: 0 });
         app.update();
-        let pl_shop = app.audio.playlist.len() == app.eshop_tracks.len() && !app.eshop_tracks.is_empty();
+        let pl_shop = if no_music { app.eshop_tracks.is_empty() && app.audio.playlist.is_empty() } else { app.audio.playlist.len() == app.eshop_tracks.len() && !app.eshop_tracks.is_empty() };
         let skipped = app.audio.next_track(1);
         app.screen = saved_screen;
         app.update();
-        let pl_back = app.audio.playlist.len() == app.home_tracks.len();
+        let pl_back = if no_music { app.home_tracks.is_empty() && app.audio.playlist.is_empty() } else { app.audio.playlist.len() == app.home_tracks.len() };
+        let skip_ok = if no_music { skipped == "No music tracks." } else { !skipped.is_empty() && skipped != "No music tracks." };
         report(
             format!("{}: music playlists cover all tracks ({} home + {} eShop), switch in eShop, skip works", tag, app.home_tracks.len(), app.eshop_tracks.len()),
-            pl_home && pl_shop && pl_back && !skipped.is_empty() && skipped != "No music tracks.",
+            pl_home && pl_shop && pl_back && skip_ok,
         );
 
         // cwinsole Games: the eShop installs a free game into the library and the home menu.
@@ -358,16 +380,14 @@ pub fn run() -> i32 {
         app.update();
 
         // Settings opens to categories. Settings tile is app 9 on the home grid.
-        app.screen = Screen::Home { sel: 0 };
-        for _ in 0..9 {
-            app.handle_key(Key::Right, false);
-        }
+        home_goto(&mut app, 9);
         app.handle_key(Key::Enter, false);
         app.update();
         wii_start(&mut app);
         report(format!("{}: settings opens to categories", tag), matches!(app.screen, Screen::Settings { cat: 0, .. }));
         app.update();
-        report(format!("{}: settings plays the settings music playlist", tag), app.music_ctx == 5 && app.audio.playlist.len() == app.settings_tracks.len() && !app.settings_tracks.is_empty());
+        let set_ok = if no_music { app.music_ctx == 5 && app.audio.playlist.is_empty() } else { app.music_ctx == 5 && app.audio.playlist.len() == app.settings_tracks.len() && !app.settings_tracks.is_empty() };
+        report(format!("{}: settings plays the settings music playlist", tag), set_ok);
         // Category 2 = Profile and Network ID (Down once, Enter). Item 2 = Ask for a profile at start (Down once, Enter).
         app.handle_key(Key::Down, false);
         app.handle_key(Key::Enter, false);
@@ -388,7 +408,13 @@ pub fn run() -> i32 {
             app.audio.playlist == *want && !want.is_empty()
         };
         let acc_name = app.audio.playlist.first().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        let acc_music_ok = if m == Mode::ThreeDs { acc_music && acc_name.contains("account settings") } else { acc_music };
+        let acc_music_ok = if m == Mode::Ps1 {
+            acc_open && app.music_ctx == 6 && app.audio.playlist.is_empty()
+        } else if m == Mode::ThreeDs {
+            acc_music && acc_name.contains("account settings")
+        } else {
+            acc_music
+        };
         report(format!("{}: Network ID settings opens and plays the ID settings music", tag), acc_open && acc_music_ok);
         app.handle_key(Key::Backspace, false);
         app.handle_key(Key::Backspace, false);
@@ -396,10 +422,7 @@ pub fn run() -> i32 {
         app.update();
 
         // Plugins: warning dialog, OK enables plugins.
-        app.screen = Screen::Home { sel: 0 };
-        for _ in 0..9 {
-            app.handle_key(Key::Right, false);
-        }
+        home_goto(&mut app, 9);
         app.handle_key(Key::Enter, false);
         app.update();
         wii_start(&mut app);
@@ -428,10 +451,7 @@ pub fn run() -> i32 {
         app.update();
 
         // Internet and Weather category opens the Windows adapter screen.
-        app.screen = Screen::Home { sel: 0 };
-        for _ in 0..9 {
-            app.handle_key(Key::Right, false);
-        }
+        home_goto(&mut app, 9);
         app.handle_key(Key::Enter, false);
         app.update();
         wii_start(&mut app);
@@ -451,10 +471,8 @@ pub fn run() -> i32 {
         app.update();
 
         // Notifications (app 5): clear all messages.
-        app.screen = Screen::Home { sel: 0 };
-        for _ in 0..5 {
-            app.handle_key(Key::Right, false);
-        }
+        let notif_pos = app.home_items().iter().position(|it| it.app == HomeApp::Notifications).unwrap_or(5);
+        home_goto(&mut app, notif_pos);
         app.handle_key(Key::Enter, false);
         app.update();
         wii_start(&mut app);

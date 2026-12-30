@@ -6,6 +6,9 @@
 //!   page next/prev, alert and warning. Not the Message Board or Shop sounds.
 //! - Wii U: Wii U system UI sounds from the console sound bank (BANK_COMMON):
 //!   cursor, select, back, notification, error.
+//! - Sony PlayStation: the full PlayStation 1 boot recording (Sony Computer Entertainment
+//!   sound, PlayStation whoosh and chime tune), plus chimes, whoosh and low BIOS rumble
+//!   from the SCPH-1001 BIOS.
 //!
 //! Every music track in the mode folders is placed in a playlist (see `build_playlists`).
 
@@ -106,6 +109,19 @@ const EMBED_WIIU: [(&str, &[u8]); 7] = [
     ("extra.wav", include_bytes!("../assets/fallback/wiiu/extra.wav")),
 ];
 
+const EMBED_PS1: [(&str, &[u8]); 10] = [
+    ("start.wav", include_bytes!("../assets/fallback/ps1/start.wav")),
+    ("mov.wav", include_bytes!("../assets/fallback/ps1/mov.wav")),
+    ("sel.wav", include_bytes!("../assets/fallback/ps1/sel.wav")),
+    ("back.wav", include_bytes!("../assets/fallback/ps1/back.wav")),
+    ("notify.wav", include_bytes!("../assets/fallback/ps1/notify.wav")),
+    ("error.wav", include_bytes!("../assets/fallback/ps1/error.wav")),
+    ("open.wav", include_bytes!("../assets/fallback/ps1/open.wav")),
+    ("page.wav", include_bytes!("../assets/fallback/ps1/page.wav")),
+    ("done.wav", include_bytes!("../assets/fallback/ps1/done.wav")),
+    ("adjust.wav", include_bytes!("../assets/fallback/ps1/adjust.wav")),
+];
+
 fn write_embed(mode_id: &str, files: &[(&str, &[u8])]) -> Vec<PathBuf> {
     let dir = std::env::temp_dir().join("cwinsole").join("sfx").join(mode_id);
     let _ = std::fs::create_dir_all(&dir);
@@ -201,6 +217,36 @@ fn embedded_sounds(mode: Mode) -> SoundBank {
                 mii_select: g(2),
                 mii_back: g(3),
                 mii_color: g(1),
+                shop_move: g(1),
+                shop_select: g(2),
+                shop_back: g(3),
+                log_move: g(1),
+                log_select: g(2),
+                log_back: g(3),
+                set_move: g(1),
+                set_select: g(2),
+                set_back: g(3),
+                app_banners: Vec::new(),
+            }
+        }
+        Mode::Ps1 => {
+            let p = write_embed("ps1", &EMBED_PS1);
+            let g = |i: usize| p.get(i).cloned();
+            SoundBank {
+                start: g(0),
+                mov: g(1),
+                sel: g(2),
+                back: g(3),
+                notify: g(4),
+                error: g(5),
+                open: g(6),
+                page: g(7),
+                done: g(8),
+                adjust: g(9),
+                mii_adjust: g(9),
+                mii_select: g(2),
+                mii_back: g(3),
+                mii_color: g(9),
                 shop_move: g(1),
                 shop_select: g(2),
                 shop_back: g(3),
@@ -346,6 +392,37 @@ fn load_sounds_real(root: &Path, mode: Mode) -> SoundBank {
                 app_banners: Vec::new(),
             }
         }
+        Mode::Ps1 => {
+            // PlayStation BIOS sounds (SCPH-1001) in assets/ps1/sfx: startup sequence,
+            // chimes, whoosh and the low BIOS rumble.
+            let sx = a.join("ps1/sfx");
+            SoundBank {
+                start: sfx_file(&sx, "start.wav"),
+                mov: sfx_file(&sx, "mov.wav"),
+                sel: sfx_file(&sx, "sel.wav"),
+                back: sfx_file(&sx, "back.wav"),
+                notify: sfx_file(&sx, "notify.wav"),
+                error: sfx_file(&sx, "error.wav"),
+                open: sfx_file(&sx, "open.wav"),
+                page: sfx_file(&sx, "page.wav"),
+                done: sfx_file(&sx, "done.wav"),
+                adjust: sfx_file(&sx, "adjust.wav"),
+                mii_adjust: sfx_file(&sx, "adjust.wav"),
+                mii_select: sfx_file(&sx, "sel.wav"),
+                mii_back: sfx_file(&sx, "back.wav"),
+                mii_color: sfx_file(&sx, "adjust.wav"),
+                shop_move: sfx_file(&sx, "mov.wav"),
+                shop_select: sfx_file(&sx, "sel.wav"),
+                shop_back: sfx_file(&sx, "back.wav"),
+                log_move: sfx_file(&sx, "mov.wav"),
+                log_select: sfx_file(&sx, "sel.wav"),
+                log_back: sfx_file(&sx, "back.wav"),
+                set_move: sfx_file(&sx, "mov.wav"),
+                set_select: sfx_file(&sx, "sel.wav"),
+                set_back: sfx_file(&sx, "back.wav"),
+                app_banners: Vec::new(),
+            }
+        }
     }
 }
 
@@ -447,6 +524,7 @@ pub fn primary_home_track(mode: Mode) -> &'static str {
         Mode::ThreeDs => "home menu - main theme.mp3",
         Mode::Wii => "wii system software - 01. wii menu",
         Mode::WiiU => "bgm_wood_main",
+        Mode::Ps1 => "",
     }
 }
 
@@ -508,6 +586,7 @@ pub fn build_playlists(root: &Path, mode: Mode) -> (Vec<PathBuf>, Vec<PathBuf>, 
             move_front(&mut home, |n| n.contains("bgm_wood_main"));
             move_front(&mut home, |n| n.contains("top_menu") && !n.contains("drc"));
         }
+        Mode::Ps1 => collect_tracks(&a.join("ps1/soundtrack"), &mut home),
     }
     // Shop music: each console uses its own shop soundtrack, never another console's.
     // 3DS: the 3DS eShop menu tracks. Wii: the Wii Shop Channel tracks from the Wii folders.
@@ -526,6 +605,13 @@ pub fn build_playlists(root: &Path, mode: Mode) -> (Vec<PathBuf>, Vec<PathBuf>, 
         Mode::WiiU => {
             if let Some(p) = find_track(&home, |n| n.contains("wagonu")) {
                 eshop.push(p);
+            }
+        }
+        Mode::Ps1 => {
+            for p in &home {
+                if low_name(p).contains("store") || low_name(p).contains("shop") {
+                    eshop.push(p.clone());
+                }
             }
         }
     }
@@ -580,6 +666,18 @@ pub fn build_playlists(root: &Path, mode: Mode) -> (Vec<PathBuf>, Vec<PathBuf>, 
                 if let Some(p) = home.iter().find(|p| name_of(p).contains("boot")) {
                     setup.push(p.clone());
                 }
+            }
+            for p in &home {
+                if name_of(p).contains("setting") {
+                    settings.push(p.clone());
+                }
+            }
+        }
+        // PS1: the BIOS has no menu music; setup and Console Settings use tracks added to
+        // assets/ps1/soundtrack with "boot"/"startup" or "setting" in the name.
+        Mode::Ps1 => {
+            if let Some(p) = home.iter().find(|p| name_of(p).contains("startup") || name_of(p).contains("boot")) {
+                setup.push(p.clone());
             }
             for p in &home {
                 if name_of(p).contains("setting") {

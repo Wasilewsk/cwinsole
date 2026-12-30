@@ -1,6 +1,6 @@
 # cwinsole
 
-cwinsole turns a Windows PC into a console-like launcher. It has three modes: Nintendo 3DS, Nintendo Wii, and Nintendo Wii U. Each mode has its own data folder, its own look, its own sounds, and its own library.
+cwinsole turns a Windows PC into a console-like launcher. It has four modes: Nintendo 3DS, Nintendo Wii, Nintendo Wii U, and Sony PlayStation. Each mode has its own data folder, its own look, its own sounds, and its own library.
 
 This is a fan project. It does not emulate games and does not use Nintendo accounts. Games come from Steam, Epic Games (via Legendary), itch.io, or manual add.
 
@@ -41,15 +41,16 @@ The app speaks through the NVDA controller client. It loads `lib/nvdaControllerC
 
 ## Mode chooser
 
-At start you choose a mode: Nintendo 3DS, Nintendo Wii, or Nintendo Wii U. The chooser also has "Reset data" to reset one mode or all data.
+At start you choose a mode: Nintendo 3DS, Nintendo Wii, Nintendo Wii U, or Sony PlayStation. The chooser also has "Reset data" to reset one mode or all data.
 
 ## What each mode has
 
-All three modes keep the full set of functions, with their own look and sounds. The look follows the real console menus:
+All four modes keep the full set of functions, with their own look and sounds. The look follows the real console menus:
 
 - Nintendo 3DS HOME Menu: light grey patterned background, two screens. Top screen has the status bar (blue Internet pill, profile, date and time, battery) and small app icons. Bottom screen has the applet strip, big software tiles with corner brackets on the selected tile, and L / R page corners.
 - Nintendo Wii Menu: pale grey-blue background, round Wii logo, 4 by 3 channel grid, left and right page arrows, page dots, and the bottom bar with the round Wii button and the Message Board envelope. Clock and date are at top right.
 - Wii U Menu: dark blue background with diagonal lines, current user icon and cwinsole ID top left, clock and date top right, 5 by 3 tile grid with a light frame on the selected tile, and an information panel at the bottom.
+- PlayStation Menu: dark grey-blue background, profile and clock at top, 4 by 2 tile grid with a blue frame on the selected tile, and the selected app description at the bottom. Its setup is like the 3DS setup (language, country, date and time, Internet, profile, cwinsole ID, cwinsole Account with the same sign in / create account form, PIN). Apps are named for PlayStation: PlayStation Store, Character Maker, Profiles, Console Settings.
 
 Apps on the home menu:
 
@@ -138,6 +139,8 @@ Settings (System Settings / Wii Options) is a list of categories. Enter opens a 
 
 The home screen starts with the console's own menu music: the 3DS "Home Menu - Main Theme", the Wii Menu music, or the Wii U Menu music. The other tracks stay in the playlist (PgUp and PgDn change track).
 
+The PlayStation mode uses real PlayStation BIOS sounds from the SCPH-1001 BIOS (the first retail NTSC-U PlayStation BIOS). They live in `assets/ps1/sfx` and are also built into the exe. The start sound is a recording of the full PlayStation 1 boot from QuickSounds.com: the Sony Computer Entertainment sound, the PlayStation whoosh and the chime tune. The short chimes, the whoosh and the low BIOS rumble play for moving, choosing, going back and opening apps. The PlayStation BIOS has no menu music, so the music playlists stay empty for now. Music files can be added later in `assets/ps1/soundtrack` (names with "store" or "shop" are used for PlayStation Store, "boot" or "startup" for setup, "setting" for Console Settings).
+
 While a settings screen is open, the console's own settings music plays: the 3DS System Settings tracks (starting with System Settings - Main Theme, then Banner, DS Profile Settings, Internet Settings), the Wii settings music, or the Wii U settings tracks.
 
 Internet Settings lists your real Windows network adapters (Wi-Fi, Ethernet and others). Enter turns the selected adapter on or off. Windows asks for administrator rights for this change, so start cwinsole as administrator if Windows refuses it. You can also test the Internet connection and open Windows network settings from this screen. Backspace goes back to the settings category.
@@ -195,7 +198,7 @@ If `yt-dlp` or FFmpeg is missing, install them for example with `scoop install y
 
 ## Sound and speech when the exe runs on its own
 
-`cwinsole.exe` has the NVDA controller DLL and real console sound effects built in for each mode. So the GitHub release exe, or `target\release\cwinsole.exe`, still speaks through NVDA and plays the 3DS, Wii or Wii U menu sounds when it runs without the project folder. The built-in sounds are copied from `assets/fallback/` (the 3DS HOME Menu sounds, Wii Menu sounds and Wii U system sounds). They are no longer taken from the kart or mushroom games.
+`cwinsole.exe` has the NVDA controller DLL and real console sound effects built in for each mode. So the GitHub release exe, or `target\release\cwinsole.exe`, still speaks through NVDA and plays the 3DS, Wii, Wii U or PlayStation menu sounds when it runs without the project folder. The built-in sounds are copied from `assets/fallback/` (the 3DS HOME Menu sounds, Wii Menu sounds, Wii U system sounds and PlayStation BIOS sounds). They are no longer taken from the kart or mushroom games.
 
 The music and all other console sound effects live in the `assets/` folder next to the exe. Put `cwinsole.exe` inside the cwinsole project folder (or keep the `assets` folder next to the exe) to get console music and all sounds. Without the folder, the app shows a message and uses the built-in console sounds.
 
@@ -279,7 +282,7 @@ This runs the app logic without a window, sound, or speech, and sends key presse
 .\target\release\cwinsole.exe --preview
 ```
 
-This renders sample screens for all three modes to PNG files in the Windows temp folder (`cwinsole_preview`) so you can look at the layouts without opening the window.
+This renders sample screens for all four modes to PNG files in the Windows temp folder (`cwinsole_preview`) so you can look at the layouts without opening the window.
 
 ## Music and sounds
 
@@ -288,6 +291,7 @@ Every music track in `assets/` plays in the app. The app does not loop one song:
 - 3DS: all 637 tracks from `assets/3ds/soundtrack-v6` play as the home menu playlist.
 - Wii: all 26 tracks from `assets/wii/soundtrack` and all 61 tracks from `assets/wii/software-music` play as the Wii Menu playlist.
 - Wii U: all 33 tracks from `assets/wiiu/soundtrack` play as the Wii U Menu playlist.
+- PlayStation: no music yet. The PlayStation BIOS has no menu music, so the home, shop and settings playlists are empty. Add tracks to `assets/ps1/soundtrack` to get home music.
 - Shop screens use each console's own shop music: the 12 tracks from `assets/eshop/soundtrack` on the 3DS, the Wii Shop Channel tracks from the Wii folders on the Wii, and `BGM_WAGONU_MENU` from the Wii U soundtrack on the Wii U.
 
 Tracks play in order, one after another, and wrap to the start after the last track. Press Page Down or Page Up to change track. The current track shows in Settings (System Settings / Wii Options) and the app speaks its name when you change it.
@@ -298,7 +302,7 @@ Sound effects:
 
 - 3DS: HOME Menu sounds (`SE_CTR_HOME_ICON_SCROLL` for moving, `SE_CTR_COMMON_OK` / `CANCEL` for confirm and back, `SE_CTR_HOME_BANNER_SHOW` and app banner sounds for opening apps, `SE_CTR_COMMON_NOTICE` / `ERROR`), plus Mii Maker, eShop, Activity Log and System Settings sound sets.
 - Wii: Wii Menu sounds in `assets/wii/menu` (hover tick for moving, select, cancel, channel open, page next/previous, alert, warning). The old Message Board and Shop sounds are no longer used for navigation.
-- Wii U: Wii U system UI sounds in `assets/wiiu/sfx` from the console common sound bank (cursor, select, back, notification, error).
+- PlayStation: sounds from the SCPH-1001 PlayStation BIOS in `assets/ps1/sfx` (also built into the exe from `assets/fallback/ps1`): the startup sequence, the chimes, the whoosh, and the low BIOS rumble. The start sound is the full PlayStation 1 boot recording from QuickSounds.com. The short menu sounds are made from the same BIOS chimes and rumble.
 
 ## Assets
 

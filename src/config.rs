@@ -11,16 +11,18 @@ pub enum Mode {
     ThreeDs,
     Wii,
     WiiU,
+    Ps1,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::ThreeDs, Mode::Wii, Mode::WiiU];
+    pub const ALL: [Mode; 4] = [Mode::ThreeDs, Mode::Wii, Mode::WiiU, Mode::Ps1];
 
     pub fn id(self) -> &'static str {
         match self {
             Mode::ThreeDs => "3ds",
             Mode::Wii => "wii",
             Mode::WiiU => "wiiu",
+            Mode::Ps1 => "ps1",
         }
     }
 
@@ -29,14 +31,16 @@ impl Mode {
             Mode::ThreeDs => "Nintendo 3DS",
             Mode::Wii => "Nintendo Wii",
             Mode::WiiU => "Nintendo Wii U",
+            Mode::Ps1 => "Sony PlayStation",
         }
     }
 
     pub fn short(self) -> &'static str {
         match self {
-            Mode::ThreeDs => "3DS",
+            Mode::ThreeDs => "\u{33}DS",
             Mode::Wii => "Wii",
             Mode::WiiU => "Wii U",
+            Mode::Ps1 => "PS1",
         }
     }
 
