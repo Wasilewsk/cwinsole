@@ -60,6 +60,26 @@ pub fn run() -> i32 {
     };
     report("chooser: Up, Down, Enter and PageDown work".to_string(), chooser_ok);
     report("setup: other keys do not skip a setup step".to_string(), no_skip_ok);
+    // Account form: Up and Down move between the 3 fields and the 2 buttons. Left and Right do not switch buttons.
+    {
+        let st = setup_steps(Mode::ThreeDs);
+        let form_step = st.iter().position(|x| *x == SetupStep::AccountForm).unwrap_or(0);
+        app.screen = Screen::Setup { step: form_step, lang: 0, region: 0, aspect: 0, name: "Alex".into(), account_id: "alex".into(), acct: 1, email: String::new(), pass: String::new(), user: String::new(), amode: 1, afield: 0, abusy: false, pin: String::new(), pin2: String::new(), net: 2, err: String::new() };
+        let focus = |a: &App| match &a.screen { Screen::Setup { afield, .. } => *afield, _ => 99 };
+        app.handle_key(Key::Down, false);
+        let f1 = focus(&app);
+        app.handle_key(Key::Down, false);
+        app.handle_key(Key::Down, false);
+        let f3 = focus(&app);
+        app.handle_key(Key::Down, false);
+        let f4 = focus(&app);
+        app.handle_key(Key::Up, false);
+        let f3b = focus(&app);
+        app.handle_key(Key::Left, false);
+        let f3c = focus(&app);
+        report("account form: Up and Down move through fields and buttons, Left does not switch buttons".to_string(), f1 == 1 && f3 == 3 && f4 == 4 && f3b == 3 && f3c == 3);
+        app.stop_to_chooser(0);
+    }
     chooser_ok = true;
     let _ = chooser_ok;
 

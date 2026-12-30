@@ -25,14 +25,17 @@ The window is drawn by the app, not by Windows controls.
 - Page Down / Page Up: next or previous music track (the app speaks the track name)
 - Ctrl+Q: quit the app
 
-Controllers (XInput, for example an Xbox controller):
+Controllers:
 
+- Xbox-style controllers use XInput. Other gamepads (for example a Logitech Dual Action, a DirectInput pad) use the Windows joystick API. Both work at the same time.
 - D-pad or left stick: move
-- A or Start: open / confirm / save
-- B: back
-- X: refresh or retry the Internet test
-- Y: Escape
-- LB / RB: previous or next music track
+- A (button 2 on a DirectInput pad) or Start (button 10): open / confirm / save
+- B (button 3) or Select/Back (button 9): back
+- X (button 1): refresh or retry the Internet test
+- Y (button 4): Escape
+- LB / RB (buttons 5 and 6; LT/RT are buttons 7 and 8): previous or next music track
+
+Run `cargo run -- --padtest 20` to print which buttons and sticks your controller reports. Press buttons during those 20 seconds to see their numbers.
 
 The app speaks through the NVDA controller client. It loads `lib/nvdaControllerClient64.dll` from the project folder first, then looks near the exe and in the NVDA program folder. You can also set the DLL path in Settings. If speech or sound cannot start, the app shows a warning at the bottom of the window and prints it in the console.
 
@@ -68,7 +71,7 @@ The first time you enter a mode, the console setup wizard starts. It looks and s
 - Wii: Welcome, Health and Safety, Wrist Strap, Language, TV aspect ratio, Date and time, Internet connection test, Profile name, cwinsole ID, cwinsole Account, Email, Password, PIN, Confirm PIN, Complete.
 - Wii U: Welcome, Language, Country, Date and time, TV aspect ratio, Internet connection test, Profile name, cwinsole ID, cwinsole Account, Email, Password, PIN, Confirm PIN, Complete.
 
-The cwinsole Account step is "Local profile only" by default. Choose "Create or sign in to cwinsole Network" with Left and Right to make a cwinsole Network account during setup. That step shows the same sign in / create account form as the account screen: Email, Password and User name fields, Left and Right switch between "Create account" and "Sign in", Up and Down move between fields, and the "Create account" button is at the bottom. You can type in the fields at once. When you stay local, the account form is skipped.
+The cwinsole Account step is "Local profile only" by default. Choose "Create or sign in to cwinsole Network" with Left and Right to make a cwinsole Network account during setup. That step shows the same sign in / create account form as the account screen: Email, Password and User name fields, then two buttons, "Sign in" and "Create account". Up and Down move between the fields and the buttons. Enter on a field moves to the next one; Enter on a button sends it. You can type in the fields at once. When you stay local, the account form is skipped.
 
 During the profile steps you type a name, a cwinsole ID, and a 4 digit PIN. To skip the PIN, leave it empty and press Enter twice. The PIN is saved with your profile; NVDA never reads the digits aloud.
 

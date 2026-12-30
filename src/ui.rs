@@ -902,22 +902,20 @@ fn draw_auth_form(
     pass: &str,
     user: &str,
     afield: usize,
-    amode: u8,
+    _amode: u8,
     busy: bool,
     err: &str,
     accent: u32,
     text: u32,
     sub: u32,
 ) -> i32 {
-    // Same sign in / create account form as the cwinsole Network screen, with the button at the bottom.
-    let mode_label = if amode == 0 { "Sign in" } else { "Create account" };
-    t.draw(c, x as f32, y as f32, &format!("Mode: {}   (Left and Right change)", mode_label), 20.0, accent);
+    // Same form as the cwinsole Network screen. Up and Down move between the 3 fields
+    // and the 2 buttons at the bottom.
     let pass_mask = "*".repeat(pass.len().min(40));
     let labels = ["Email", "Password", "User name"];
     let values = [email.to_string(), pass_mask, user.to_string()];
-    let count = if amode == 0 { 2 } else { 3 };
-    let top = y + 30;
-    for i in 0..count {
+    let top = y + 10;
+    for i in 0..3 {
         let fy = top + i as i32 * 62;
         t.draw(c, x as f32, fy as f32, labels[i], 15.0, sub);
         let focused = afield == i;
@@ -939,11 +937,14 @@ fn draw_auth_form(
             c.rect(x + 18 + vw as i32, fy + 23, 2, 28, accent);
         }
     }
-    let by = top + count as i32 * 62 + 6;
-    let button_focus = afield >= count;
-    let label = if amode == 0 { "Sign in" } else { "Create account" };
-    c.round_rect(x, by, w, 44, 22, if button_focus { accent } else { rgb(188, 198, 210) });
-    t.draw_centered(c, (x + w / 2) as f32, (by + 9) as f32, label, 22.0, rgb(255, 255, 255));
+    let by = top + 3 * 62 + 6;
+    let bw = (w - 12) / 2;
+    let sign_focus = afield == 3;
+    let create_focus = afield == 4;
+    c.round_rect(x, by, bw, 44, 22, if sign_focus { accent } else { rgb(188, 198, 210) });
+    t.draw_centered(c, (x + bw / 2) as f32, (by + 9) as f32, "Sign in", 22.0, rgb(255, 255, 255));
+    c.round_rect(x + bw + 12, by, bw, 44, 22, if create_focus { accent } else { rgb(188, 198, 210) });
+    t.draw_centered(c, (x + bw + 12 + bw / 2) as f32, (by + 9) as f32, "Create account", 22.0, rgb(255, 255, 255));
     if busy {
         t.draw(c, x as f32, (by + 52) as f32, "Talking to the cloud server...", 17.0, sub);
     } else if !err.is_empty() {
@@ -1060,7 +1061,7 @@ fn draw_setup(
                 SetupStep::ProfileName => format!("Name: {}", if name.is_empty() { "(empty)" } else { name }),
                 SetupStep::AccountId => format!("cwinsole ID: {}", if account_id.is_empty() { "(empty)" } else { account_id }),
                 SetupStep::AccountType => if acct == 0 { "Account: Local profile only".to_string() } else { "Account: Sign in with email".to_string() },
-                SetupStep::AccountForm => if acct == 0 { "Account: Local profile only".to_string() } else if amode == 0 { "Account: Sign in".to_string() } else { "Account: Create account".to_string() },
+                SetupStep::AccountForm => if acct == 0 { "Account: Local profile only".to_string() } else if afield == 3 { "Account: Sign in".to_string() } else if afield == 4 { "Account: Create account".to_string() } else { "Account: Sign in or create account".to_string() },
                 SetupStep::Pin => if pin.is_empty() { "PIN: (empty, press Enter to skip)".to_string() } else { format!("PIN: {} digits", pin.len()) },
                 SetupStep::PinConfirm => if pin.is_empty() { "No PIN. Press Enter to continue.".to_string() } else { format!("Confirm PIN: {} digits", pin2.len()) },
                 SetupStep::Complete => format!(
@@ -2006,31 +2007,46 @@ fn draw_friends(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_cloud_auth(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, mode: u8, email: &str, password: &str, username: &str, field: usize, busy: bool, err: &str) {
+fn draw_cloud_auth(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, _mode: u8, email: &str, password: &str, username: &str, field: usize, busy: bool, err: &str) {
     draw_header(c, t, ctx, p, "cwinsole Network");
     panel(c, 190, 112, W as i32 - 380, 520, p);
-    let mode_label = if mode == 0 { "Sign in" } else { "Create account" };
-    t.draw(c, 250.0, 140.0, &format!("Mode: {}  (Left and Right change)", mode_label), 22.0, p.accent);
-    t.draw(c, 250.0, 178.0, if ctx.cfg.cloud_url.trim().is_empty() { "Cloud server URL: not set (Settings, Profile and Network ID)" } else { "Cloud server: set" }, 17.0, p.sub);
+    t.draw(c, 250.0, 140.0, if ctx.cfg.cloud_url.trim().is_empty() { "Cloud server URL: not set (Settings, Profile and Network ID)" } else { "Cloud server: set" }, 17.0, p.sub);
     let pass_mask = "*".repeat(password.len().min(40));
     let labels = ["Email", "Password", "User name"];
     let values = [email.to_string(), pass_mask, username.to_string()];
-    let count = if mode == 0 { 2 } else { 3 };
-    for i in 0..count {
-        let y = 226 + i as i32 * 88;
+    for i in 0..3 {
+        let y = 186 + i as i32 * 86;
         t.draw(c, 250.0, y as f32, labels[i], 19.0, p.sub);
         let focused = i == field;
         c.round_rect(250, y + 28, W as i32 - 500, 52, 12, if p.light { rgb(255, 255, 255) } else { rgb(14, 26, 40) });
         c.round_frame(250, y + 28, W as i32 - 500, 52, 12, if focused { p.accent } else { p.panel_edge }, if focused { 3 } else { 1 });
-        t.draw(c, 270.0, (y + 40) as f32, &values[i], 21.0, p.text);
+        let shown = if values[i].is_empty() {
+            match i {
+                0 => "Type your email".to_string(),
+                1 => "Type your password".to_string(),
+                _ => "Type your user name".to_string(),
+            }
+        } else {
+            values[i].clone()
+        };
+        let col = if values[i].is_empty() { p.sub } else { p.text };
+        t.draw(c, 270.0, (y + 40) as f32, &shown, 21.0, col);
     }
+    let by = 456;
+    let bw = (W as i32 - 500 - 16) / 2;
+    let sign_focus = field == 3;
+    let create_focus = field == 4;
+    c.round_rect(250, by, bw, 50, 25, if sign_focus { p.accent } else { p.panel_edge });
+    t.draw_centered(c, (250 + bw / 2) as f32, (by + 12) as f32, "Sign in", 22.0, if sign_focus { rgb(255, 255, 255) } else { p.text });
+    c.round_rect(250 + bw + 16, by, bw, 50, 25, if create_focus { p.accent } else { p.panel_edge });
+    t.draw_centered(c, (250 + bw + 16 + bw / 2) as f32, (by + 12) as f32, "Create account", 22.0, if create_focus { rgb(255, 255, 255) } else { p.text });
     if busy {
-        t.draw(c, 250.0, 540.0, "Talking to the cloud server...", 20.0, p.sub);
+        t.draw(c, 250.0, 548.0, "Talking to the cloud server...", 20.0, p.sub);
     } else if !err.is_empty() {
-        t.draw_wrapped(c, 250.0, 532.0, err, 18.0, rgb(200, 60, 60), 760.0, 24.0, 2);
+        t.draw_wrapped(c, 250.0, 540.0, err, 18.0, rgb(200, 60, 60), 760.0, 24.0, 2);
     }
     // hint mentions controls
-    list_hints(c, t, p, "Up and Down: field   Left and Right: sign in or create   Enter: send   Esc: back");
+    list_hints(c, t, p, "Up and Down: field or button   Enter: next field or send   Esc: back");
 }
 
 fn draw_account_settings(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize) {

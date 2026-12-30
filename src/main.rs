@@ -29,6 +29,23 @@ use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+// The account form (setup wizard and cwinsole Network screen) has three fields
+// and two buttons. Up and Down move between all five controls.
+const AUTH_FIELDS: usize = 3;
+const AUTH_SIGN_IN: usize = 3;
+const AUTH_CREATE: usize = 4;
+const AUTH_FOCUS_COUNT: usize = 5;
+
+fn auth_focus_label(field: usize) -> &'static str {
+    match field {
+        0 => "Email",
+        1 => "Password",
+        2 => "User name",
+        AUTH_SIGN_IN => "Sign in button. Press Enter to sign in.",
+        _ => "Create account button. Press Enter to create your account.",
+    }
+}
+
 // ---------------- helpers ----------------
 
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -840,7 +857,7 @@ impl App {
                 if acct == 0 {
                     "Local profile. Press Enter to continue.".to_string()
                 } else {
-                    "cwinsole Account. Create an account or sign in with your email. Type your email, password and user name. Up and Down change the field, Left and Right change between sign in and create account. Choose the button at the bottom and press Enter.".to_string()
+                    "cwinsole Account. Type your email, password and user name. Up and Down move between the fields and the two buttons, Sign in and Create account. Enter on a field moves to the next one. Enter on a button sends it.".to_string()
                 }
             }
             SetupStep::Pin => {
@@ -1397,7 +1414,7 @@ impl App {
 
     fn cloud_auth_open(&mut self) {
         let signed = self.data.as_ref().map(|d| d.settings.cloud_email.clone()).unwrap_or_default();
-        self.say("cwinsole Network. Type your email, password and user name. Up and Down chooses a field, Left and Right chooses Sign in or Create account, Enter sends. Escape goes back.");
+        self.say("cwinsole Network. Type your email, password and user name. Up and Down move between the fields and the two buttons, Sign in and Create account. Enter on a field moves to the next one. Enter on a button sends it. Escape goes back.");
         self.screen = Screen::CloudAuth { mode: 0, email: signed, password: String::new(), username: String::new(), field: 0, busy: false, err: String::new() };
     }
 
@@ -2702,6 +2719,18 @@ impl App {
                 let cur = steps[step];
                 let mut stay = false;
                 match k {
+                    Key::Up | Key::Down => {
+                        if cur == SetupStep::AccountForm && acct == 1 && !abusy {
+                            afield = if k == Key::Up {
+                                (afield + AUTH_FOCUS_COUNT - 1) % AUTH_FOCUS_COUNT
+                            } else {
+                                (afield + 1) % AUTH_FOCUS_COUNT
+                            };
+                            self.sfx(SfxKind::Move);
+                            self.say(auth_focus_label(afield));
+                        }
+                        stay = true;
+                    }
                     Key::Left | Key::Right => {
                         let d: i32 = if k == Key::Left { -1 } else { 1 };
                         match cur {
@@ -2724,15 +2753,6 @@ impl App {
                                 acct = 1 - acct;
                                 self.sfx(SfxKind::Move);
                                 self.say(if acct == 0 { "Local profile only" } else { "Create or sign in to cwinsole Network" });
-                            }
-                            SetupStep::AccountForm if acct == 1 => {
-                                amode = 1 - amode;
-                                let fields = if amode == 0 { 2 } else { 3 };
-                                if afield >= fields {
-                                    afield = fields;
-                                }
-                                self.sfx(SfxKind::Move);
-                                self.say(if amode == 0 { "Sign in" } else { "Create account" });
                             }
                             _ => {}
                         }
@@ -2759,24 +2779,23 @@ impl App {
                                 }
                             }
                             SetupStep::AccountForm => {
-                                if acct == 1 {
-                                    let fields = if amode == 0 { 2 } else { 3 };
-                                    if abusy {
-                                        stay = true;
-                                    } else if afield < fields {
-                                        if afield == fields - 1 && !email.trim().is_empty() && !pass.is_empty() {
-                                            afield = fields;
-                                            err.clear();
-                                            self.say(if amode == 0 { "Sign in button. Press Enter." } else { "Create account button. Press Enter." });
+                                if acct == 1 && !abusy {
+                                    if afield < AUTH_FIELDS {
+                                        // Enter on a field moves to the next field, then to the buttons.
+                                        afield = if afield == 0 {
+                                            1
+                                        } else if afield == 1 {
+                                            2
+                                        } else if user.trim().is_empty() {
+                                            AUTH_SIGN_IN
                                         } else {
-                                            afield += 1;
-                                            err.clear();
-                                            if afield < fields {
-                                                self.say(["Email", "Password", "User name"][afield.min(2)]);
-                                            }
-                                        }
+                                            AUTH_CREATE
+                                        };
+                                        err.clear();
+                                        self.say(auth_focus_label(afield));
                                         stay = true;
                                     } else {
+                                        let create = afield == AUTH_CREATE;
                                         let e = email.trim().to_string();
                                         if e.is_empty() || !e.contains('@') || !e.contains('.') {
                                             err = "Type a valid email first.".into();
@@ -2786,7 +2805,7 @@ impl App {
                                             err = "The password needs at least 6 characters.".into();
                                             self.say(&err);
                                             stay = true;
-                                        } else if amode == 1 && user.trim().len() < 2 {
+                                        } else if create && user.trim().len() < 2 {
                                             err = "Type a user name of at least 2 letters.".into();
                                             self.say(&err);
                                             stay = true;
@@ -2799,9 +2818,12 @@ impl App {
                                             } else {
                                                 abusy = true;
                                                 err.clear();
+                                                let m_mode: u8 = if create { 1 } else { 0 };
+                                                amode = m_mode;
                                                 let tx = self.tx.clone();
-                                                let (m_mode, pw, un) = (amode, pass.clone(), user.trim().to_string());
-                                                self.say(if amode == 0 { "Signing in." } else { "Creating your account." });
+                                                let pw = pass.clone();
+                                                let un = user.trim().to_string();
+                                                self.say(if create { "Creating your account." } else { "Signing in." });
                                                 std::thread::spawn(move || {
                                                     let r = if m_mode == 0 {
                                                         cloud::login(&base, &e, &pw)
@@ -2915,10 +2937,8 @@ impl App {
                                 if abusy {
                                     stay = true;
                                 } else {
-                                    let fields = if amode == 0 { 2 } else { 3 };
-                                    if afield >= fields {
-                                        afield -= 1;
-                                        stay = true;
+                                    if afield >= AUTH_FIELDS {
+                                        afield = 2;
                                     } else {
                                         let target = match afield {
                                             0 => &mut email,
@@ -2927,12 +2947,11 @@ impl App {
                                         };
                                         if !target.is_empty() {
                                             target.pop();
-                                            stay = true;
                                         } else if afield > 0 {
                                             afield -= 1;
-                                            stay = true;
                                         }
                                     }
+                                    stay = true;
                                 }
                             }
                             SetupStep::Pin if !pin.is_empty() => {
@@ -2991,11 +3010,10 @@ impl App {
                                 }
                                 SetupStep::AccountForm if acct == 1 => {
                                     if !abusy {
-                                        let fields = if amode == 0 { 2 } else { 3 };
                                         match afield {
                                             0 if (ch.is_ascii_alphanumeric() || "@._+-".contains(ch)) && email.len() < 60 => email.push(ch),
                                             1 if pass.len() < 40 => pass.push(ch),
-                                            2 if afield < fields && (ch.is_ascii_alphanumeric() || ch == '_') && user.len() < 16 => user.push(ch),
+                                            2 if (ch.is_ascii_alphanumeric() || ch == '_') && user.len() < 16 => user.push(ch),
                                             _ => {}
                                         }
                                         stay = true;
@@ -4665,76 +4683,94 @@ impl App {
                 }
             }
             Screen::CloudAuth { mut mode, mut email, mut password, mut username, mut field, busy, mut err } => {
-                let fields = if mode == 0 { 2 } else { 3 };
                 match k {
                     Key::Up => {
-                        field = (field + fields - 1) % fields;
+                        field = (field + AUTH_FOCUS_COUNT - 1) % AUTH_FOCUS_COUNT;
                         self.sfx(SfxKind::Move);
-                        self.say(["Email", "Password", "User name"][field.min(2)]);
+                        self.say(auth_focus_label(field));
                     }
                     Key::Down => {
-                        field = (field + 1) % fields;
+                        field = (field + 1) % AUTH_FOCUS_COUNT;
                         self.sfx(SfxKind::Move);
-                        self.say(["Email", "Password", "User name"][field.min(2)]);
-                    }
-                    Key::Left | Key::Right => {
-                        mode = 1 - mode;
-                        if mode == 0 && field > 1 {
-                            field = 0;
-                        }
-                        self.sfx(SfxKind::Move);
-                        self.say(if mode == 0 { "Sign in" } else { "Create account" });
+                        self.say(auth_focus_label(field));
                     }
                     Key::Enter => {
                         if !busy {
-                            let e = email.trim().to_string();
-                            if e.is_empty() || !e.contains('@') {
-                                err = "Type a valid email first.".into();
-                                self.say(&err);
-                            } else if password.len() < 6 {
-                                err = "The password needs at least 6 characters.".into();
-                                self.say(&err);
-                            } else if mode == 1 && username.trim().len() < 2 {
-                                err = "Type a user name of at least 2 letters.".into();
-                                self.say(&err);
+                            if field < AUTH_FIELDS {
+                                // Enter on a field moves to the next field, then to the buttons.
+                                field = if field == 0 {
+                                    1
+                                } else if field == 1 {
+                                    2
+                                } else if username.trim().is_empty() {
+                                    AUTH_SIGN_IN
+                                } else {
+                                    AUTH_CREATE
+                                };
+                                err.clear();
+                                self.sfx(SfxKind::Move);
+                                self.say(auth_focus_label(field));
                             } else {
-                                self.sfx(SfxKind::Select);
-                                let base = self.cfg.cloud_url.clone();
-                                if base.trim().is_empty() {
-                                    err = "No cloud server URL is set. Close this and set Cloud server URL in Settings.".into();
+                                let create = field == AUTH_CREATE;
+                                let e = email.trim().to_string();
+                                if e.is_empty() || !e.contains('@') || !e.contains('.') {
+                                    err = "Type a valid email first.".into();
+                                    self.say(&err);
+                                } else if password.len() < 6 {
+                                    err = "The password needs at least 6 characters.".into();
+                                    self.say(&err);
+                                } else if create && username.trim().len() < 2 {
+                                    err = "Type a user name of at least 2 letters.".into();
                                     self.say(&err);
                                 } else {
-                                    let tx = self.tx.clone();
-                                    let (m, pw, un) = (mode, password.clone(), username.trim().to_string());
-                                    self.say(if mode == 0 { "Signing in." } else { "Creating your account." });
-                                    std::thread::spawn(move || {
-                                        let r = if m == 0 {
-                                            cloud::login(&base, &e, &pw)
-                                        } else {
-                                            cloud::register(&base, &e, &pw, &un)
-                                        };
-                                        let _ = tx.send(BgMsg::Cloud(CloudEvent::Auth { mode: m, result: r }));
-                                    });
-                                    self.screen = Screen::CloudAuth { mode, email, password, username, field, busy: true, err: String::new() };
-                                    return;
+                                    let base = self.cfg.cloud_url.clone();
+                                    if base.trim().is_empty() {
+                                        err = "No cloud server URL is set. Close this and set Cloud server URL in Settings.".into();
+                                        self.say(&err);
+                                    } else {
+                                        self.sfx(SfxKind::Select);
+                                        mode = if create { 1 } else { 0 };
+                                        let tx = self.tx.clone();
+                                        let pw = password.clone();
+                                        let un = username.trim().to_string();
+                                        let m = mode;
+                                        self.say(if m == 0 { "Signing in." } else { "Creating your account." });
+                                        std::thread::spawn(move || {
+                                            let r = if m == 0 {
+                                                cloud::login(&base, &e, &pw)
+                                            } else {
+                                                cloud::register(&base, &e, &pw, &un)
+                                            };
+                                            let _ = tx.send(BgMsg::Cloud(CloudEvent::Auth { mode: m, result: r }));
+                                        });
+                                        self.screen = Screen::CloudAuth { mode, email, password, username, field, busy: true, err: String::new() };
+                                        return;
+                                    }
                                 }
                             }
                         }
                     }
                     Key::Backspace => {
-                        let target = match field {
-                            0 => &mut email,
-                            1 => &mut password,
-                            _ => &mut username,
-                        };
-                        if !target.is_empty() {
-                            target.pop();
-                        } else if field > 0 {
-                            field -= 1;
+                        if field >= AUTH_FIELDS {
+                            field = 2;
+                            self.sfx(SfxKind::Move);
+                            self.say(auth_focus_label(field));
                         } else {
-                            self.say("cwinsole Network ID settings.");
-                            self.screen = Screen::AccountSettings { sel: 0 };
-                            return;
+                            let target = match field {
+                                0 => &mut email,
+                                1 => &mut password,
+                                _ => &mut username,
+                            };
+                            if !target.is_empty() {
+                                target.pop();
+                            } else if field > 0 {
+                                field -= 1;
+                                self.say(auth_focus_label(field));
+                            } else {
+                                self.say("cwinsole Network ID settings.");
+                                self.screen = Screen::AccountSettings { sel: 0 };
+                                return;
+                            }
                         }
                     }
                     Key::Escape => {
@@ -4745,13 +4781,11 @@ impl App {
                     }
                     _ => {
                         if let Some(ch) = key_char(k, shift) {
-                            let target = match field {
-                                0 => &mut email,
-                                1 => &mut password,
-                                _ => &mut username,
-                            };
-                            if target.len() < 60 {
-                                target.push(ch);
+                            match field {
+                                0 if (ch.is_ascii_alphanumeric() || "@._+-".contains(ch)) && email.len() < 60 => email.push(ch),
+                                1 if password.len() < 40 => password.push(ch),
+                                2 if (ch.is_ascii_alphanumeric() || ch == '_') && username.len() < 16 => username.push(ch),
+                                _ => {}
                             }
                         }
                     }
@@ -6490,6 +6524,295 @@ impl Gamepad {
     }
 }
 
+// ---------------- gamepad (Windows joystick API, non-XInput pads) ----------------
+
+// XInput only sees Xbox-style controllers. Other pads (for example the Logitech
+// Dual Action) use DirectInput. Windows reads them with the joystick API in winmm.dll,
+// which gives the same data without extra dependencies.
+#[repr(C)]
+struct JoyCaps {
+    mid: u16,
+    pid: u16,
+    pname: [u16; 32],
+    xmin: u32,
+    xmax: u32,
+    ymin: u32,
+    ymax: u32,
+    zmin: u32,
+    zmax: u32,
+    num_buttons: u32,
+    period_min: u32,
+    period_max: u32,
+    rmin: u32,
+    rmax: u32,
+    umin: u32,
+    umax: u32,
+    vmin: u32,
+    vmax: u32,
+    caps: u32,
+    max_axes: u32,
+    num_axes: u32,
+    max_buttons: u32,
+    reg_key: [u16; 32],
+    oem_vxd: [u16; 260],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct JoyInfoEx {
+    size: u32,
+    flags: u32,
+    xpos: u32,
+    ypos: u32,
+    zpos: u32,
+    rpos: u32,
+    upos: u32,
+    vpos: u32,
+    buttons: u32,
+    button_number: u32,
+    pov: u32,
+    reserved1: u32,
+    reserved2: u32,
+}
+
+impl JoyInfoEx {
+    fn empty() -> JoyInfoEx {
+        JoyInfoEx {
+            size: std::mem::size_of::<JoyInfoEx>() as u32,
+            flags: 0xFF,
+            xpos: 0,
+            ypos: 0,
+            zpos: 0,
+            rpos: 0,
+            upos: 0,
+            vpos: 0,
+            buttons: 0,
+            button_number: 0,
+            pov: 65535,
+            reserved1: 0,
+            reserved2: 0,
+        }
+    }
+}
+
+type JoyGetDevCapsWFn = unsafe extern "system" fn(usize, *mut JoyCaps, u32) -> u32;
+type JoyGetPosExFn = unsafe extern "system" fn(u32, *mut JoyInfoEx) -> u32;
+
+struct Joypad {
+    get_caps: JoyGetDevCapsWFn,
+    get_pos: JoyGetPosExFn,
+    _lib: libloading::Library,
+    id: Option<u32>,
+    caps: JoyCaps,
+    prev_buttons: u32,
+    prev_dir: u8,
+    repeat_at: Instant,
+    next_scan: Instant,
+}
+
+fn norm_axis(value: u32, min: u32, max: u32) -> f32 {
+    if max <= min {
+        return 0.0;
+    }
+    let center = (min as f32 + max as f32) / 2.0;
+    let half = (max as f32 - min as f32) / 2.0;
+    ((value as f32 - center) / half).clamp(-1.0, 1.0)
+}
+
+fn pov_dir(pov: u32) -> u8 {
+    // JOY_RETURNPOV: 0 = up, 9000 = right, 18000 = down, 27000 = left (degrees * 100).
+    if pov > 36000 {
+        return 0;
+    }
+    match pov {
+        0..=4500 | 31501..=36000 => 1,
+        4501..=13500 => 4,
+        13501..=22500 => 2,
+        _ => 3,
+    }
+}
+
+impl Joypad {
+    fn new() -> Option<Joypad> {
+        let lib = unsafe { libloading::Library::new("winmm.dll").ok()? };
+        let get_caps = unsafe {
+            let sym = lib.get::<JoyGetDevCapsWFn>(b"joyGetDevCapsW\0").ok()?;
+            *sym
+        };
+        let get_pos = unsafe {
+            let sym = lib.get::<JoyGetPosExFn>(b"joyGetPosEx\0").ok()?;
+            *sym
+        };
+        let mut joy = Joypad {
+            get_caps,
+            get_pos,
+            _lib: lib,
+            id: None,
+            caps: unsafe { std::mem::zeroed() },
+            prev_buttons: 0,
+            prev_dir: 0,
+            repeat_at: Instant::now(),
+            next_scan: Instant::now(),
+        };
+        joy.find();
+        Some(joy)
+    }
+
+    fn find(&mut self) {
+        self.id = None;
+        for i in 0..16u32 {
+            let mut caps: JoyCaps = unsafe { std::mem::zeroed() };
+            let ok = unsafe { (self.get_caps)(i as usize, &mut caps, std::mem::size_of::<JoyCaps>() as u32) } == 0;
+            if !ok {
+                continue;
+            }
+            let mut st = JoyInfoEx::empty();
+            if unsafe { (self.get_pos)(i, &mut st) } == 0 {
+                self.id = Some(i);
+                self.caps = caps;
+                return;
+            }
+        }
+    }
+
+    fn poll(&mut self, app: &mut App, now: Instant) {
+        let Some(id) = self.id else {
+            if now >= self.next_scan {
+                self.find();
+                self.next_scan = now + Duration::from_secs(2);
+            }
+            return;
+        };
+        let mut st = JoyInfoEx::empty();
+        if unsafe { (self.get_pos)(id, &mut st) } != 0 {
+            // The pad was unplugged. Look for it again later.
+            self.id = None;
+            self.next_scan = now + Duration::from_secs(2);
+            return;
+        }
+        let buttons = st.buttons;
+        let pressed = buttons & !self.prev_buttons;
+        self.prev_buttons = buttons;
+        // Button 1 = X (R), 2 = A (Enter), 3 = B (Backspace), 4 = Y (Escape),
+        // 5/7 = LB/LT (PageUp), 6/8 = RB/RT (PageDown),
+        // 9 = Select/Back (Backspace), 10 = Start (Enter).
+        let map: [(u32, Key); 10] = [
+            (0x0002, Key::Enter),
+            (0x0004, Key::Backspace),
+            (0x0001, Key::R),
+            (0x0008, Key::Escape),
+            (0x0010, Key::PageUp),
+            (0x0020, Key::PageDown),
+            (0x0040, Key::PageUp),
+            (0x0080, Key::PageDown),
+            (0x0100, Key::Backspace),
+            (0x0200, Key::Enter),
+        ];
+        for (mask, k) in map {
+            if pressed & mask != 0 {
+                app.handle_key(k, false);
+            }
+        }
+        // D-pad (POV hat) first, then the left stick.
+        let mut dir = pov_dir(st.pov);
+        if dir == 0 {
+            let lx = norm_axis(st.xpos, self.caps.xmin, self.caps.xmax);
+            let ly = norm_axis(st.ypos, self.caps.ymin, self.caps.ymax);
+            let dead = 0.45;
+            dir = if lx > dead && lx.abs() >= ly.abs() {
+                4
+            } else if lx < -dead && lx.abs() >= ly.abs() {
+                3
+            } else if ly < -dead {
+                1
+            } else if ly > dead {
+                2
+            } else {
+                0
+            };
+        }
+        if dir != self.prev_dir {
+            self.prev_dir = dir;
+            if let Some(k) = axis_key(dir) {
+                app.handle_key(k, false);
+            }
+            if dir != 0 {
+                self.repeat_at = now + Duration::from_millis(350);
+            }
+        } else if dir != 0 && now >= self.repeat_at {
+            if let Some(k) = axis_key(dir) {
+                app.handle_key(k, false);
+            }
+            self.repeat_at = now + Duration::from_millis(160);
+        }
+    }
+}
+
+// --padtest [seconds]: prints what the Windows joystick API sees, to check button numbers.
+fn padtest(seconds: u64) {
+    let Some(pad) = Joypad::new() else {
+        println!("winmm joystick API not available");
+        return;
+    };
+    let Some(id) = pad.id else {
+        println!("no joystick found by the Windows joystick API");
+        return;
+    };
+    let end = pad.caps.pname.iter().position(|&c| c == 0).unwrap_or(pad.caps.pname.len());
+    let name = String::from_utf16_lossy(&pad.caps.pname[..end]);
+    println!("joystick id {}: {} ({} buttons)", id, name, pad.caps.num_buttons);
+    println!("Press buttons and move the sticks and D-pad for {} seconds.", seconds);
+    let nvda = Nvda::load("");
+    nvda.speak(&format!("Joystick test. {} has {} buttons. Press the buttons now.", name, pad.caps.num_buttons));
+    let start = Instant::now();
+    let mut prev_buttons = 0u32;
+    let mut prev_pov = 65535u32;
+    let mut prev_axes = (0u32, 0u32);
+    while start.elapsed() < Duration::from_secs(seconds) {
+        let mut st = JoyInfoEx::empty();
+        if unsafe { (pad.get_pos)(id, &mut st) } == 0 {
+            if st.buttons != prev_buttons {
+                for b in 0..32u32 {
+                    let bit = 1u32 << b;
+                    if (st.buttons & bit) != 0 && (prev_buttons & bit) == 0 {
+                        println!("button {} pressed", b + 1);
+                        nvda.speak(&format!("button {}", b + 1));
+                    }
+                    if (st.buttons & bit) == 0 && (prev_buttons & bit) != 0 {
+                        println!("button {} released", b + 1);
+                    }
+                }
+                prev_buttons = st.buttons;
+            }
+            if st.pov != prev_pov {
+                if st.pov > 36000 {
+                    println!("d-pad center");
+                    nvda.speak("d-pad center");
+                } else {
+                    println!("d-pad {} degrees", st.pov / 100);
+                    let d = match pov_dir(st.pov) {
+                        1 => "up",
+                        2 => "down",
+                        3 => "left",
+                        4 => "right",
+                        _ => "center",
+                    };
+                    nvda.speak(&format!("d-pad {}", d));
+                }
+                prev_pov = st.pov;
+            }
+            let axes = (st.xpos, st.ypos);
+            if (axes.0 as i64 - prev_axes.0 as i64).abs() > 6000 || (axes.1 as i64 - prev_axes.1 as i64).abs() > 6000 {
+                println!("stick X={} Y={} (Z={} R={})", st.xpos, st.ypos, st.zpos, st.rpos);
+                prev_axes = axes;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    println!("padtest done");
+    nvda.speak("Button test finished.");
+}
+
 // ---------------- main ----------------
 
 fn selftest() -> i32 {
@@ -6894,6 +7217,11 @@ fn main() {
         println!("assets folder: {}", if root.join("assets").is_dir() { "found" } else { "not found (no music; sound effects use built-in sounds)" });
         return;
     }
+    if let Some(i) = std::env::args().position(|a| a == "--padtest") {
+        let secs: u64 = std::env::args().nth(i + 1).and_then(|s| s.parse().ok()).unwrap_or(20);
+        padtest(secs);
+        return;
+    }
     if std::env::args().any(|a| a == "--flowtest") {
         std::process::exit(flowtest::run());
     }
@@ -6948,6 +7276,7 @@ fn main() {
     }
 
     let mut gamepad = Gamepad::new();
+    let mut joypad = Joypad::new();
 
     while window.is_open() && !app.quit {
         if window.is_key_down(Key::LeftCtrl) && window.is_key_down(Key::Q) {
@@ -6960,6 +7289,9 @@ fn main() {
         }
         if let Some(g) = gamepad.as_mut() {
             g.poll(&mut app);
+        }
+        if let Some(j) = joypad.as_mut() {
+            j.poll(&mut app, Instant::now());
         }
         app.update();
         app.render();
