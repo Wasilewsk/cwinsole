@@ -64,7 +64,71 @@ fn sfx_file(dir: &Path, name: &str) -> Option<PathBuf> {
     }
 }
 
+/// Small WAV files built into the exe. They are used when the exe runs without the
+/// `assets` folder (for example the GitHub release exe on its own).
+const FALLBACK_SFX: [(&str, &[u8]); 10] = [
+    ("fanfare.wav", include_bytes!("../assets/games/sfx/fanfare.wav")),
+    ("item_box.wav", include_bytes!("../assets/games/sfx/item_box.wav")),
+    ("collect.wav", include_bytes!("../assets/games/sfx/collect.wav")),
+    ("item_use.wav", include_bytes!("../assets/games/sfx/item_use.wav")),
+    ("alert.wav", include_bytes!("../assets/games/sfx/alert.wav")),
+    ("gameover.wav", include_bytes!("../assets/games/sfx/gameover.wav")),
+    ("boost.wav", include_bytes!("../assets/games/sfx/boost.wav")),
+    ("lap.wav", include_bytes!("../assets/games/sfx/lap.wav")),
+    ("jump.wav", include_bytes!("../assets/games/sfx/jump.wav")),
+    ("hit.wav", include_bytes!("../assets/games/sfx/hit.wav")),
+];
+
+fn fallback_sounds() -> SoundBank {
+    let dir = std::env::temp_dir().join("cwinsole").join("sfx");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for (name, data) in FALLBACK_SFX.iter() {
+        let p = dir.join(name);
+        if !p.is_file() || std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0) != data.len() as u64 {
+            let _ = std::fs::write(&p, data);
+        }
+        paths.push(p);
+    }
+    let g = |i: usize| paths.get(i).cloned();
+    SoundBank {
+        start: g(0),
+        mov: g(1),
+        sel: g(2),
+        back: g(3),
+        notify: g(4),
+        error: g(5),
+        open: g(6),
+        page: g(7),
+        done: g(0),
+        adjust: g(8),
+        mii_adjust: g(8),
+        mii_select: g(2),
+        mii_back: g(3),
+        mii_color: g(1),
+        shop_move: g(1),
+        shop_select: g(2),
+        shop_back: g(3),
+        log_move: g(1),
+        log_select: g(2),
+        log_back: g(3),
+        set_move: g(1),
+        set_select: g(2),
+        set_back: g(3),
+        app_banners: Vec::new(),
+    }
+}
+
 pub fn load_sounds(root: &Path, mode: Mode) -> SoundBank {
+    let bank = load_sounds_real(root, mode);
+    // No console sounds found: the exe runs without the assets folder. Use the built-in sounds.
+    if bank.start.is_none() && bank.mov.is_none() && bank.sel.is_none() && bank.open.is_none() {
+        return fallback_sounds();
+    }
+    bank
+}
+
+fn load_sounds_real(root: &Path, mode: Mode) -> SoundBank {
     let a = root.join("assets");
     match mode {
         Mode::ThreeDs => {
@@ -192,6 +256,7 @@ pub fn load_sounds(root: &Path, mode: Mode) -> SoundBank {
 pub fn sfx_ctx_for(screen: &Screen) -> u8 {
     match screen {
         Screen::Home { .. } => 1,
+        Screen::YtHome { .. } | Screen::YtSearch { .. } | Screen::YtList { .. } => 1,
         Screen::Setup { .. } => 2,
         Screen::Mii { .. } => 3,
         Screen::ShopWizard { .. } | Screen::Shop { .. } | Screen::FreeShop { .. } | Screen::Popular { .. } | Screen::Search { .. } | Screen::ManualForm { .. } => 4,

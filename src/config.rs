@@ -76,6 +76,8 @@ pub struct GlobalConfig {
     pub legendary_path: String,
     pub steam_path: String,
     pub nvda_dll: String,
+    /// Path of yt-dlp.exe (empty means find it automatically).
+    pub ytdlp_path: String,
     pub plugins_enabled: bool,
     /// Base URL of the cwinsole Cloudflare Worker (for example https://cwinsole-api.name.workers.dev).
     pub cloud_url: String,
@@ -92,6 +94,7 @@ impl Default for GlobalConfig {
             legendary_path: String::new(),
             steam_path: String::new(),
             nvda_dll: String::new(),
+            ytdlp_path: String::new(),
             plugins_enabled: false,
             cloud_url: DEFAULT_CLOUD_URL.to_string(),
         }

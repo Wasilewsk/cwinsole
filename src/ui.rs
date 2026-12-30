@@ -47,6 +47,10 @@ pub struct DrawCtx<'a> {
     pub root: &'a std::path::Path,
     pub chat: &'a [crate::cloud::ChatMsg],
     pub friends: &'a [crate::cloud::FriendInfo],
+    pub yt_favorites: usize,
+    pub yt_history: usize,
+    pub yt_favorites_list: &'a [crate::youtube::YtVideo],
+    pub yt_history_list: &'a [crate::youtube::YtVideo],
 }
 
 impl<'a> DrawCtx<'a> {
@@ -331,6 +335,13 @@ fn glyph(c: &mut Canvas, x: i32, y: i32, s: i32, app: HomeApp, color: u32) {
             c.round_rect(cx - u(0.18), cy - u(0.18), u(0.36), u(0.36), u(0.18), w);
             c.round_rect(cx - u(0.08), cy - u(0.08), u(0.16), u(0.16), u(0.08), color);
         }
+        HomeApp::YouTube => {
+            // red rounded box with a white play triangle
+            c.round_rect(f(0.16), g(0.24), u(0.68), u(0.52), u(0.14), rgb(255, 0, 0));
+            c.round_rect(f(0.42), g(0.35), u(0.12), u(0.30), u(0.03), w);
+            c.round_rect(f(0.48), g(0.40), u(0.10), u(0.20), u(0.03), w);
+            c.round_rect(f(0.54), g(0.45), u(0.07), u(0.10), u(0.02), w);
+        }
         HomeApp::Game(_) => {
             // game disc
             c.round_rect(f(0.20), g(0.20), u(0.60), u(0.60), u(0.30), w);
@@ -403,6 +414,11 @@ pub fn draw_screen(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, screen: &Screen)
         Screen::InternetSettings { sel, adapters, msg } => draw_internet_settings(c, t, ctx, &pal, *sel, adapters, msg),
         Screen::BannerPick { sel } => draw_banner_pick(c, t, ctx, &pal, *sel),
         Screen::Downloads { sel } => draw_downloads(c, t, ctx, &pal, *sel),
+        Screen::YtHome { sel } => draw_yt_home(c, t, ctx, &pal, *sel),
+        Screen::YtSearch { query, items, sel, focus, loading, error } => {
+            draw_yt_search(c, t, ctx, &pal, query, items, *sel, *focus, *loading, error)
+        }
+        Screen::YtList { kind, sel, msg } => draw_yt_list(c, t, ctx, &pal, *kind, *sel, msg),
         Screen::Input { title, value, .. } => draw_input(c, t, ctx, &pal, title, value),
         Screen::Confirm { msg, yes, action } => draw_confirm(c, t, ctx, &pal, msg, *yes, matches!(action, crate::ConfirmAct::EnablePlugins)),
         Screen::Message { title, body } => draw_message(c, t, ctx, &pal, title, body),
@@ -1949,6 +1965,111 @@ fn draw_downloads(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usi
         c.progress(130, y + 30, W as i32 - 260, 14, d.percent / 100.0, fg, if p.light { rgb(222, 226, 234) } else { rgb(40, 56, 76) });
     }
     list_hints(c, t, p, "Up and Down: choose   R: refresh   Backspace: home");
+}
+
+// ---------------- YouTube ----------------
+
+fn draw_yt_home(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, sel: usize) {
+    draw_header(c, t, ctx, p, "YouTube");
+    panel(c, 180, 92, W as i32 - 360, 576, p);
+    let favs = ctx.yt_favorites;
+    let hist = ctx.yt_history;
+    let items: [(String, String); 4] = [
+        ("Search YouTube".into(), "Find videos and play them".into()),
+        ("Favorites".into(), format!("{} videos", favs)),
+        ("History".into(), format!("{} videos", hist)),
+        ("Back to home".into(), String::new()),
+    ];
+    for (i, (name, sub)) in items.iter().enumerate() {
+        let y = 132 + i as i32 * 74;
+        let selected = i == sel;
+        row(c, 214, y, W as i32 - 428, 58, selected, p, 12);
+        t.draw(c, 236.0, (y + 14) as f32, name, 25.0, p.text);
+        t.draw_right(c, (W - 240) as f32, (y + 18) as f32, sub, 18.0, p.sub);
+    }
+    // red play badge
+    c.round_rect(W as i32 / 2 - 46, 470, 92, 66, 18, rgb(255, 0, 0));
+    c.round_rect(W as i32 / 2 - 8, 486, 16, 34, 5, rgb(255, 255, 255));
+    c.round_rect(W as i32 / 2 - 2, 492, 12, 22, 4, rgb(255, 255, 255));
+    list_hints(c, t, p, "Up and Down: choose   Enter: open   Backspace: home");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_yt_search(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, query: &str, items: &[crate::youtube::YtVideo], sel: usize, focus: usize, loading: bool, error: &str) {
+    draw_header(c, t, ctx, p, "YouTube - Search");
+    panel(c, 70, 92, W as i32 - 140, 576, p);
+    let box_sel = focus == 0;
+    c.round_rect(100, 116, W as i32 - 200, 58, 14, if p.light { rgb(255, 255, 255) } else { rgb(14, 26, 40) });
+    c.round_frame(100, 116, W as i32 - 200, 58, 14, if box_sel { rgb(255, 0, 0) } else { p.panel_edge }, if box_sel { 3 } else { 1 });
+    let shown = if query.is_empty() { "Type what you want to watch, then press Enter".to_string() } else { query.to_string() };
+    t.draw(c, 122.0, 130.0, &shown, 26.0, if query.is_empty() { p.sub } else { p.text });
+    if box_sel {
+        let w = t.measure(query, 26.0);
+        c.rect(124 + w as i32, 128, 3, 34, rgb(255, 0, 0));
+    }
+    if loading {
+        t.draw(c, 122.0, 188.0, "Searching YouTube...", 22.0, rgb(255, 0, 0));
+    } else if !error.is_empty() {
+        t.draw_wrapped(c, 122.0, 188.0, error, 20.0, rgb(210, 70, 70), 1050.0, 28.0, 2);
+    } else if items.is_empty() {
+        t.draw(c, 122.0, 188.0, "No results yet. yt-dlp is needed to search and play YouTube videos.", 20.0, p.sub);
+    }
+    let sel = if items.is_empty() { 0 } else { sel.min(items.len() - 1) };
+    let top = if sel > 8 { sel - 8 } else { 0 };
+    for (row_i, i) in (top..items.len().min(top + 9)).enumerate() {
+        let v = &items[i];
+        let y = 224 + row_i as i32 * 46;
+        let selected = i == sel && focus == 1;
+        row(c, 100, y, W as i32 - 200, 40, selected, p, 8);
+        let num = if focus == 1 { format!("{}. ", i + 1) } else { format!("{}. ", i + 1) };
+        let mut title = format!("{}{}", num, v.title);
+        if title.len() > 56 {
+            title = format!("{}...", &title[..53]);
+        }
+        t.draw(c, 118.0, (y + 8) as f32, &title, 20.0, p.text);
+        let mut right = v.channel.clone();
+        let dur = crate::youtube::format_duration(v.duration);
+        if !dur.is_empty() {
+            right = format!("{}  {}", right, dur);
+        }
+        t.draw_right(c, (W - 122) as f32, (y + 10) as f32, &right, 15.0, p.sub);
+    }
+    list_hints(c, t, p, "Type: words   Enter: search or play   Down: results   F: favorite   R: search again   Esc: back");
+}
+
+fn draw_yt_list(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, kind: u8, sel: usize, msg: &str) {
+    let title = if kind == 0 { "YouTube - Favorites" } else { "YouTube - History" };
+    draw_header(c, t, ctx, p, title);
+    panel(c, 70, 92, W as i32 - 140, 576, p);
+    let items: Vec<crate::youtube::YtVideo> = if kind == 0 { ctx.yt_favorites_list.to_vec() } else { ctx.yt_history_list.to_vec() };
+    if items.is_empty() {
+        let hint = if kind == 0 { "No favorite videos yet. Press F on a video in search to add it." } else { "No videos watched yet. Search YouTube and play a video." };
+        t.draw_centered(c, W as f32 / 2.0, 300.0, hint, 24.0, p.sub);
+    }
+    let sel = if items.is_empty() { 0 } else { sel.min(items.len() - 1) };
+    let top = if sel > 8 { sel - 8 } else { 0 };
+    for (row_i, i) in (top..items.len().min(top + 9)).enumerate() {
+        let v = &items[i];
+        let y = 116 + row_i as i32 * 46;
+        let selected = i == sel;
+        row(c, 100, y, W as i32 - 200, 40, selected, p, 8);
+        let mut line = format!("{}. {}", i + 1, v.title);
+        if line.len() > 56 {
+            line = format!("{}...", &line[..53]);
+        }
+        t.draw(c, 118.0, (y + 8) as f32, &line, 20.0, p.text);
+        let mut right = v.channel.clone();
+        let dur = crate::youtube::format_duration(v.duration);
+        if !dur.is_empty() {
+            right = format!("{}  {}", right, dur);
+        }
+        t.draw_right(c, (W - 122) as f32, (y + 10) as f32, &right, 15.0, p.sub);
+    }
+    if !msg.is_empty() {
+        t.draw(c, 110.0, 628.0, msg, 18.0, p.sub);
+    }
+    let hints = if kind == 0 { "Enter: play   F: remove from favorites   Esc: back" } else { "Enter: play   F: add or remove favorite   Delete: remove from history   Esc: back" };
+    list_hints(c, t, p, hints);
 }
 
 fn draw_input(c: &mut Canvas, t: &mut Text, ctx: &DrawCtx, p: &Pal, title: &str, value: &str) {

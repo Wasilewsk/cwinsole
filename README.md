@@ -160,6 +160,32 @@ In the app: Settings > Profile and Network ID > cwinsole Network account signs i
 - Chat channels: "Everyone Chat" (3DS, Wii U) or "Wii Chat" (Wii). Messages are filtered on the server: bad words are masked and keep their first and last letter, for example "fuck" becomes "f**k". Type a message and press Enter to send, R refreshes, Backspace deletes or goes home, Escape goes home.
 - Achievements: shown in the profile list and spoken when unlocked, for example "Console ready" (finish setup), "First launch", "Five launches", "Three games", "First download".
 
+## YouTube
+
+The home menu has a YouTube app (red play button) in all three modes. It uses `yt-dlp` to search YouTube and get videos, and `ffplay` from FFmpeg to show the video in its own window. Both are found automatically on the PATH (this PC has them from Scoop). You can set another `yt-dlp` path in Settings > Advanced > yt-dlp path.
+
+- Search YouTube: type words, press Enter, then press Down to the results.
+- Enter on a video downloads it to `data/videos/<id>.mp4` (up to 720p, MP4) and plays it in an ffplay window. The console music pauses while the video plays and comes back when you close the video window. Press Enter on the same video again to play it at once from `data/videos`.
+- F adds or removes the selected video from Favorites. R searches again.
+- Favorites and History (last 50 videos) are saved in `data/youtube.json` and shared by all modes. In History, F adds or removes a favorite and Delete removes the entry. In Favorites, F removes it.
+- Backspace or Escape goes back.
+
+If `yt-dlp` or FFmpeg is missing, install them for example with `scoop install yt-dlp ffmpeg`.
+
+## Sound and speech when the exe runs on its own
+
+`cwinsole.exe` has the NVDA controller DLL and small fallback sound effects built in. So the GitHub release exe, or `target\release\cwinsole.exe`, still speaks through NVDA and has menu sounds when it runs without the project folder.
+
+The music and the console sound effects live in the `assets/` folder next to the exe. Put `cwinsole.exe` inside the cwinsole project folder (or keep the `assets` folder next to the exe) to get console music and sounds. Without the folder, the app shows a message and uses the built-in sounds.
+
+To see what the app found, run:
+
+```
+.\target\release\cwinsole.exe --checkenv
+```
+
+It prints the project folder, the audio state, the NVDA DLL path, if NVDA is running, and how many music tracks were found.
+
 ## Updates
 
 cwinsole has a software update system built on GitHub Releases (`https://github.com/Wasilewsk/cwinsole`).
@@ -212,7 +238,7 @@ Every mode folder holds `data.json` with its settings, library, profiles, activi
 .\target\release\cwinsole.exe --selftest
 ```
 
-This checks config saving, Steam manifest parsing, the three store searches, the weather request, mode sounds, music playlists (home, eShop, setup), setup PIN steps, Mii PNG output, the NVDA DLL, the plugin loader, and the game files. It does not open a window and does not speak.
+This checks config saving, Steam manifest parsing, the three store searches, the weather request, mode sounds, music playlists (home, eShop, setup), setup PIN steps, Mii PNG output, the NVDA DLL, the plugin loader, the game files, and the YouTube JSON parser, lists and tools. It does not open a window and does not speak.
 
 ```
 .\target\release\cwinsole.exe --flowtest

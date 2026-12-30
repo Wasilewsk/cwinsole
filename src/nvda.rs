@@ -10,6 +10,8 @@ pub struct Nvda {
     cancel: Option<CancelFn>,
     braille: Option<SpeakFn>,
     running: Option<RunFn>,
+    /// Path of the loaded NVDA controller DLL (empty when none was found).
+    pub dll: String,
 }
 
 impl Nvda {
@@ -34,13 +36,42 @@ impl Nvda {
             r"C:\Program Files\NVDA\nvdaControllerClient64.dll",
         ));
 
+        // The controller DLL is also built into cwinsole.exe, so a copy of the exe
+        // on its own (for example the GitHub release download) still has speech.
+        let embedded: &[u8] = include_bytes!("../lib/nvdaControllerClient64.dll");
         for p in candidates {
             if !p.exists() {
                 continue;
             }
-            let lib = match unsafe { libloading::Library::new(&p) } {
+            if let Some(n) = Self::try_load(&p) {
+                return n;
+            }
+        }
+        // Last try: write the built-in DLL to the temp folder and load it from there.
+        let tmp = std::env::temp_dir().join("cwinsole").join("nvdaControllerClient64.dll");
+        if let Some(d) = tmp.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if std::fs::write(&tmp, embedded).is_ok() {
+            if let Some(n) = Self::try_load(&tmp) {
+                return n;
+            }
+        }
+        Nvda {
+            _lib: None,
+            speak: None,
+            cancel: None,
+            braille: None,
+            running: None,
+            dll: String::new(),
+        }
+    }
+
+    fn try_load(p: &PathBuf) -> Option<Nvda> {
+        {
+            let lib = match unsafe { libloading::Library::new(p) } {
                 Ok(l) => l,
-                Err(_) => continue,
+                Err(_) => return None,
             };
             unsafe {
                 let speak = lib
@@ -60,27 +91,22 @@ impl Nvda {
                     .ok()
                     .map(|s| *s);
                 if speak.is_some() {
-                    return Nvda {
+                    return Some(Nvda {
                         _lib: Some(lib),
                         speak,
                         cancel,
                         braille,
                         running,
-                    };
+                        dll: p.display().to_string(),
+                    });
                 }
+                None
             }
-        }
-        Nvda {
-            _lib: None,
-            speak: None,
-            cancel: None,
-            braille: None,
-            running: None,
         }
     }
 
     pub fn silent() -> Nvda {
-        Nvda { _lib: None, speak: None, cancel: None, braille: None, running: None }
+        Nvda { _lib: None, speak: None, cancel: None, braille: None, running: None, dll: String::new() }
     }
 
     pub fn available(&self) -> bool {

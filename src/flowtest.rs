@@ -469,6 +469,50 @@ pub fn run() -> i32 {
             format!("{}: profile select at start works", tag),
             asked && md.current_profile == "p9" && matches!(app.screen, Screen::Home { .. }),
         );
+
+        // YouTube app: open from home, search screen, favorite toggle, favorites list and back.
+        app.screen = Screen::Home { sel: 0 };
+        let yt_pos = app.home_items().iter().position(|it| it.title == "YouTube").unwrap_or(0);
+        app.screen = Screen::Home { sel: yt_pos };
+        app.handle_key(Key::Enter, false);
+        app.update();
+        if matches!(app.screen, Screen::ChannelLaunch { .. }) {
+            app.handle_key(Key::Enter, false);
+        }
+        app.update();
+        let yt_home = matches!(app.screen, Screen::YtHome { .. });
+        app.handle_key(Key::Enter, false);
+        app.update();
+        let yt_search_open = matches!(app.screen, Screen::YtSearch { .. });
+        app.screen = Screen::YtSearch {
+            query: "test".into(),
+            items: vec![crate::youtube::YtVideo {
+                id: "yt-test-1".into(),
+                title: "Test Video".into(),
+                channel: "Test Channel".into(),
+                duration: 125,
+                views: 15200,
+                url: "https://www.youtube.com/watch?v=yt-test-1".into(),
+                description: String::new(),
+            }],
+            sel: 0,
+            focus: 1,
+            loading: false,
+            error: String::new(),
+        };
+        app.handle_key(Key::F, false);
+        let fav_added = app.yt_store.is_favorite("yt-test-1") && app.yt_store.favorites.len() == 1;
+        app.handle_key(Key::Escape, false);
+        let back_to_yt_home = matches!(app.screen, Screen::YtHome { .. });
+        app.screen = Screen::YtList { kind: 0, sel: 0, msg: String::new() };
+        app.handle_key(Key::F, false);
+        let fav_removed = !app.yt_store.is_favorite("yt-test-1") && app.yt_store.favorites.is_empty();
+        app.handle_key(Key::Backspace, false);
+        let list_back = matches!(app.screen, Screen::YtHome { .. });
+        report(
+            format!("{}: YouTube app opens, searches, keeps favorites and goes back", tag),
+            yt_home && yt_search_open && fav_added && back_to_yt_home && fav_removed && list_back,
+        );
         app.stop_to_chooser(0);
     }
     let _ = fs::remove_dir_all(&root);

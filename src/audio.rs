@@ -15,6 +15,8 @@ pub struct Audio {
     pub playlist: Vec<PathBuf>,
     pub index: usize,
     pub now_playing: String,
+    /// Why audio could not start (empty when audio works).
+    pub err: String,
 }
 
 impl Audio {
@@ -30,6 +32,7 @@ impl Audio {
                 playlist: Vec::new(),
                 index: 0,
                 now_playing: String::new(),
+                err: String::new(),
             },
             Err(e) => {
                 eprintln!("audio unavailable: {e}");
@@ -43,6 +46,7 @@ impl Audio {
                     playlist: Vec::new(),
                     index: 0,
                     now_playing: String::new(),
+                    err: e.to_string(),
                 }
             }
         }

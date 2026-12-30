@@ -63,6 +63,20 @@ pub enum BgMsg {
     Cloud(crate::cloud::CloudEvent),
     Update(Result<Option<crate::update::ReleaseInfo>, String>),
     UpdateInstalling(Result<(), String>),
+    YtSearch {
+        query: String,
+        items: Vec<crate::youtube::YtVideo>,
+        error: String,
+    },
+    YtProgress {
+        id: String,
+        percent: f32,
+    },
+    YtDone {
+        id: String,
+        title: String,
+        result: Result<std::path::PathBuf, String>,
+    },
 }
 
 

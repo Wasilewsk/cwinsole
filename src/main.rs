@@ -9,6 +9,7 @@ mod plugins;
 mod sfx;
 mod ui;
 mod update;
+mod youtube;
 
 use audio::Audio;
 use cloud::CloudEvent;
@@ -19,6 +20,7 @@ use net::{BgMsg, SearchItem, WeatherInfo};
 use nvda::Nvda;
 use plugins::load_plugins;
 use sfx::{build_playlists, load_sounds, pick_sfx, sfx_ctx_for, SfxKind};
+use youtube::{YtStore, YtVideo};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -165,6 +167,7 @@ enum HomeApp {
     Friends,
     Settings,
     Downloads,
+    YouTube,
     Game(usize),
 }
 
@@ -226,6 +229,7 @@ enum SettingAct {
     SteamPath,
     LegendaryPath,
     NvdaDll,
+    YtdlpPath,
     Back,
 }
 
@@ -243,6 +247,7 @@ enum InputAct {
     FriendCode,
     AccountUsername,
     AccountPassword,
+    YtdlpPath,
 }
 
 #[derive(Clone, PartialEq)]
@@ -423,6 +428,9 @@ enum Screen {
     InternetSettings { sel: usize, adapters: Vec<net::NetAdapter>, msg: String },
     BannerPick { sel: usize },
     Downloads { sel: usize },
+    YtHome { sel: usize },
+    YtSearch { query: String, items: Vec<YtVideo>, sel: usize, focus: usize, loading: bool, error: String },
+    YtList { kind: u8, sel: usize, msg: String },
     Input { title: String, value: String, action: InputAct },
     Confirm { msg: String, action: ConfirmAct, yes: bool },
     Message { title: String, body: String },
@@ -578,6 +586,9 @@ struct App {
     toast_until: u64,
     muted: bool,
     quit: bool,
+    yt_store: YtStore,
+    yt_child: Option<std::process::Child>,
+    yt_title: String,
 }
 
 impl App {
@@ -586,6 +597,7 @@ impl App {
         let nvda = Nvda::load(&cfg.nvda_dll);
         let audio = Audio::new();
         let (tx, rx) = mpsc::channel();
+        let yt_store = YtStore::load(&root);
         App {
             root,
             canvas: Canvas::new(W, H),
@@ -620,6 +632,9 @@ impl App {
             toast_until: 0,
             muted: false,
             quit: false,
+            yt_store,
+            yt_child: None,
+            yt_title: String::new(),
         }
     }
 
@@ -982,7 +997,7 @@ impl App {
         None
     }
 
-    fn app_info(&self) -> [(&'static str, &'static str, u32); 10] {
+    fn app_info(&self) -> [(&'static str, &'static str, u32); 11] {
         let m = self.mode.unwrap_or(Mode::ThreeDs);
         match m {
             Mode::ThreeDs => [
@@ -996,6 +1011,7 @@ impl App {
                 ("Friends", "Friends list and friend codes. Sign in to cwinsole Network to add friends.", rgb(215, 105, 150)),
                 ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
                 ("System Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
+                ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
             ],
             Mode::Wii => [
                 ("Wii Shop Channel", "Search Steam, Epic Games and itch.io. Add games and watch downloads.", rgb(240, 145, 0)),
@@ -1008,6 +1024,7 @@ impl App {
                 ("Friends", "Friends list and friend codes. Sign in to cwinsole Network to add friends.", rgb(215, 105, 150)),
                 ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
                 ("Wii Options", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(115, 130, 150)),
+                ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
             ],
             Mode::WiiU => [
                 ("eShop", "Search Steam, Epic Games and itch.io. Add games and watch downloads.", rgb(240, 145, 0)),
@@ -1020,12 +1037,13 @@ impl App {
                 ("Friends", "Friends list and friend codes. Sign in to cwinsole Network to add friends.", rgb(215, 105, 150)),
                 ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
                 ("System Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
+                ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
             ],
         }
     }
 
     fn home_items(&self) -> Vec<HomeItem> {
-        let apps = [HomeApp::EShop, HomeApp::Weather, HomeApp::MiiMaker, HomeApp::Profiles, HomeApp::ActivityLog, HomeApp::Notifications, HomeApp::Chat, HomeApp::Friends, HomeApp::Downloads, HomeApp::Settings];
+        let apps = [HomeApp::EShop, HomeApp::Weather, HomeApp::MiiMaker, HomeApp::Profiles, HomeApp::ActivityLog, HomeApp::Notifications, HomeApp::Chat, HomeApp::Friends, HomeApp::Downloads, HomeApp::Settings, HomeApp::YouTube];
         let mut items = Vec::new();
         for (i, (title, desc, color)) in self.app_info().iter().enumerate() {
             items.push(HomeItem { title: title.to_string(), desc: desc.to_string(), app: apps[i], color: *color });
@@ -1177,6 +1195,7 @@ impl App {
                 ("Legendary path (advanced)".into(), if self.cfg.legendary_path.trim().is_empty() { "Auto".into() } else { self.cfg.legendary_path.clone() }, SettingAct::LegendaryPath),
                 ("NVDA client DLL (advanced)".into(), if self.cfg.nvda_dll.trim().is_empty() { "Auto".into() } else { self.cfg.nvda_dll.clone() }, SettingAct::NvdaDll),
                 ("Plugins (advanced)".into(), onoff(self.cfg.plugins_enabled), SettingAct::TogglePlugins),
+                ("yt-dlp path (advanced)".into(), if self.cfg.ytdlp_path.trim().is_empty() { "Auto".into() } else { self.cfg.ytdlp_path.clone() }, SettingAct::YtdlpPath),
                 ("Back".into(), String::new(), SettingAct::Back),
             ],
             _ => vec![("Back".into(), String::new(), SettingAct::Back)],
@@ -1821,6 +1840,14 @@ impl App {
                     self.say("Sign in to cwinsole Network first.");
                 }
             }
+            InputAct::YtdlpPath => {
+                self.cfg.ytdlp_path = v.trim().to_string();
+                self.cfg.save(&self.root);
+                match youtube::find_ytdlp(&self.cfg.ytdlp_path) {
+                    Some(p) => self.say(&format!("yt-dlp path saved. Found {}.", p.display())),
+                    None => self.say("yt-dlp path saved, but yt-dlp was not found there. YouTube needs yt-dlp."),
+                }
+            }
             InputAct::BannerFor(idx) => {
                 let p = PathBuf::from(&v);
                 if v.is_empty() || p.is_file() {
@@ -2265,6 +2292,14 @@ impl App {
                     let _ = tx.send(BgMsg::Update(r));
                 });
             }
+            SettingAct::YtdlpPath => {
+                self.screen = Screen::Input {
+                    title: "yt-dlp program path".into(),
+                    value: self.cfg.ytdlp_path.clone(),
+                    action: InputAct::YtdlpPath,
+                };
+                self.say("Type the full path of yt-dlp.exe, then press Enter. Leave it empty to find yt-dlp automatically.");
+            }
             SettingAct::Back => {
                 self.sfx(SfxKind::Back);
                 self.screen = Screen::Home { sel: 0 };
@@ -2597,6 +2632,10 @@ impl App {
                             HomeApp::Downloads => {
                                 self.say(&format!("Downloads. {} items.", self.downloads.len()));
                                 self.screen = Screen::Downloads { sel: 0 };
+                            }
+                            HomeApp::YouTube => {
+                                self.say("YouTube. Choose Search YouTube, Favorites, History or Back. Up and Down to choose, Enter to open.");
+                                self.screen = Screen::YtHome { sel: 0 };
                             }
                             HomeApp::Game(i) => {
                                 self.say(&format!("{}. {}", title, desc));
@@ -3545,6 +3584,285 @@ impl App {
                     self.screen = Screen::Search { source, query, items, sel, focus, loading, error };
                 }
             }
+            Screen::YtHome { mut sel } => {
+                let favs = self.yt_store.favorites.len();
+                let hist = self.yt_store.history.len();
+                match k {
+                    Key::Up => {
+                        if sel > 0 {
+                            sel -= 1;
+                            self.sfx(SfxKind::Move);
+                            self.yt_home_say(sel, favs, hist);
+                        }
+                    }
+                    Key::Down => {
+                        if sel < 3 {
+                            sel += 1;
+                            self.sfx(SfxKind::Move);
+                            self.yt_home_say(sel, favs, hist);
+                        }
+                    }
+                    Key::Enter => {
+                        self.sfx(SfxKind::Select);
+                        match sel {
+                            0 => {
+                                self.say("YouTube search. Type what you want to watch, then press Enter to search.");
+                                self.screen = Screen::YtSearch { query: String::new(), items: Vec::new(), sel: 0, focus: 0, loading: false, error: String::new() };
+                                return;
+                            }
+                            1 => {
+                                self.say(&format!("Favorites. {} videos.", favs));
+                                if favs == 0 {
+                                    self.toast_msg("No favorite videos yet. Press F on a video to add it.");
+                                }
+                                self.screen = Screen::YtList { kind: 0, sel: 0, msg: String::new() };
+                                return;
+                            }
+                            2 => {
+                                self.say(&format!("History. {} videos.", hist));
+                                self.screen = Screen::YtList { kind: 1, sel: 0, msg: String::new() };
+                                return;
+                            }
+                            _ => {
+                                self.sfx(SfxKind::Back);
+                                self.screen = Screen::Home { sel: 0 };
+                                self.announce_home(0);
+                                return;
+                            }
+                        }
+                    }
+                    Key::Backspace | Key::Escape => {
+                        self.sfx(SfxKind::Back);
+                        self.screen = Screen::Home { sel: 0 };
+                        self.announce_home(0);
+                        return;
+                    }
+                    _ => {}
+                }
+                self.screen = Screen::YtHome { sel };
+            }
+            Screen::YtSearch { mut query, mut items, mut sel, mut focus, mut loading, mut error } => {
+                let mut go_home = false;
+                let mut play: Option<YtVideo> = None;
+                match k {
+                    Key::Up => {
+                        if focus == 1 {
+                            if sel == 0 {
+                                focus = 0;
+                                self.say("Search box.");
+                            } else {
+                                sel -= 1;
+                                self.sfx(SfxKind::Move);
+                                self.yt_say_item(&items, sel);
+                            }
+                        }
+                    }
+                    Key::Down => {
+                        if focus == 0 && !items.is_empty() {
+                            focus = 1;
+                            sel = 0;
+                            self.sfx(SfxKind::Move);
+                            self.yt_say_item(&items, sel);
+                        } else if focus == 1 && sel + 1 < items.len() {
+                            sel += 1;
+                            self.sfx(SfxKind::Move);
+                            self.yt_say_item(&items, sel);
+                        }
+                    }
+                    Key::Enter => {
+                        self.sfx(SfxKind::Select);
+                        if focus == 0 {
+                            let q = query.trim().to_string();
+                            if q.is_empty() {
+                                self.say("Type what you want to watch first.");
+                            } else if let Some(ytdlp) = youtube::find_ytdlp(&self.cfg.ytdlp_path) {
+                                loading = true;
+                                error.clear();
+                                items.clear();
+                                sel = 0;
+                                self.say(&format!("Searching YouTube for {}.", q));
+                                self.toast_msg("Searching YouTube...");
+                                let tx = self.tx.clone();
+                                let qq = q.clone();
+                                std::thread::spawn(move || {
+                                    let r = youtube::search(&ytdlp, &qq, 20);
+                                    match r {
+                                        Ok(list) => {
+                                            let _ = tx.send(BgMsg::YtSearch { query: qq, items: list, error: String::new() });
+                                        }
+                                        Err(e) => {
+                                            let _ = tx.send(BgMsg::YtSearch { query: qq, items: Vec::new(), error: e });
+                                        }
+                                    }
+                                });
+                            } else {
+                                error = "yt-dlp was not found. Install yt-dlp, or set its path in Settings, Advanced, yt-dlp path.".to_string();
+                                self.say(&error);
+                            }
+                        } else if let Some(v) = items.get(sel) {
+                            play = Some(v.clone());
+                        }
+                    }
+                    Key::F => {
+                        if focus == 1 {
+                            if let Some(v) = items.get(sel).cloned() {
+                                let on = self.yt_store.toggle_favorite(&v);
+                                self.yt_store.save(&self.root);
+                                let m = if on { format!("Added {} to favorites.", v.title) } else { format!("Removed {} from favorites.", v.title) };
+                                self.toast_msg(&m);
+                                self.say(&m);
+                            }
+                        }
+                    }
+                    Key::R => {
+                        if loading {
+                            self.say("Still searching. Please wait.");
+                        } else if focus == 1 || !query.trim().is_empty() {
+                            if let Some(ytdlp) = youtube::find_ytdlp(&self.cfg.ytdlp_path) {
+                                let q = query.trim().to_string();
+                                loading = true;
+                                error.clear();
+                                sel = 0;
+                                self.say(&format!("Searching YouTube for {} again.", q));
+                                self.toast_msg("Searching YouTube...");
+                                let tx = self.tx.clone();
+                                let qq = q.clone();
+                                std::thread::spawn(move || {
+                                    let r = youtube::search(&ytdlp, &qq, 20);
+                                    match r {
+                                        Ok(list) => {
+                                            let _ = tx.send(BgMsg::YtSearch { query: qq, items: list, error: String::new() });
+                                        }
+                                        Err(e) => {
+                                            let _ = tx.send(BgMsg::YtSearch { query: qq, items: Vec::new(), error: e });
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    Key::Backspace => {
+                        if focus == 0 {
+                            if !query.is_empty() {
+                                query.pop();
+                            } else {
+                                go_home = true;
+                            }
+                        }
+                    }
+                    Key::Escape => {
+                        self.sfx(SfxKind::Back);
+                        go_home = true;
+                    }
+                    _ => {
+                        if focus == 0 {
+                            if let Some(ch) = key_char(k, shift) {
+                                if query.len() < 80 {
+                                    query.push(ch);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(v) = play {
+                    self.yt_play(v);
+                } else if go_home {
+                    self.sfx(SfxKind::Back);
+                    self.screen = Screen::YtHome { sel: 0 };
+                    self.yt_home_say(0, self.yt_store.favorites.len(), self.yt_store.history.len());
+                } else {
+                    self.screen = Screen::YtSearch { query, items, sel, focus, loading, error };
+                }
+            }
+            Screen::YtList { kind, mut sel, mut msg } => {
+                let list: Vec<YtVideo> = if kind == 0 { self.yt_store.favorites.clone() } else { self.yt_store.history.clone() };
+                let mut play: Option<YtVideo> = None;
+                let mut go_home = false;
+                let len = list.len();
+                if sel >= len.max(1) {
+                    sel = len.saturating_sub(1);
+                }
+                match k {
+                    Key::Up => {
+                        if sel > 0 {
+                            sel -= 1;
+                            self.sfx(SfxKind::Move);
+                            self.yt_say_item(&list, sel);
+                        }
+                    }
+                    Key::Down => {
+                        if sel + 1 < len {
+                            sel += 1;
+                            self.sfx(SfxKind::Move);
+                            self.yt_say_item(&list, sel);
+                        }
+                    }
+                    Key::Enter => {
+                        self.sfx(SfxKind::Select);
+                        if let Some(v) = list.get(sel) {
+                            play = Some(v.clone());
+                        }
+                    }
+                    Key::F => {
+                        if let Some(v) = list.get(sel).cloned() {
+                            if kind == 0 {
+                                self.yt_store.favorites.retain(|x| x.id != v.id);
+                                let m = format!("Removed {} from favorites.", v.title);
+                                msg = m.clone();
+                                self.toast_msg(&m);
+                                self.say(&m);
+                            } else {
+                                let on = self.yt_store.toggle_favorite(&v);
+                                let m = if on { format!("Added {} to favorites.", v.title) } else { format!("Removed {} from favorites.", v.title) };
+                                msg = m.clone();
+                                self.toast_msg(&m);
+                                self.say(&m);
+                            }
+                            self.yt_store.save(&self.root);
+                            let new_len = if kind == 0 { self.yt_store.favorites.len() } else { self.yt_store.history.len() };
+                            if sel >= new_len && new_len > 0 {
+                                sel = new_len - 1;
+                            }
+                        }
+                    }
+                    Key::Delete => {
+                        if let Some(v) = list.get(sel).cloned() {
+                            if kind == 0 {
+                                self.yt_store.favorites.retain(|x| x.id != v.id);
+                                let m = format!("Removed {} from favorites.", v.title);
+                                msg = m.clone();
+                                self.toast_msg(&m);
+                                self.say(&m);
+                            } else {
+                                self.yt_store.remove_history(&v.id);
+                                let m = format!("Removed {} from history.", v.title);
+                                msg = m.clone();
+                                self.toast_msg(&m);
+                                self.say(&m);
+                            }
+                            self.yt_store.save(&self.root);
+                            let new_len = if kind == 0 { self.yt_store.favorites.len() } else { self.yt_store.history.len() };
+                            if sel >= new_len && new_len > 0 {
+                                sel = new_len - 1;
+                            }
+                        }
+                    }
+                    Key::Backspace | Key::Escape => {
+                        self.sfx(SfxKind::Back);
+                        go_home = true;
+                    }
+                    _ => {}
+                }
+                if let Some(v) = play {
+                    self.yt_play(v);
+                } else if go_home {
+                    self.sfx(SfxKind::Back);
+                    self.screen = Screen::YtHome { sel: 0 };
+                    self.yt_home_say(0, self.yt_store.favorites.len(), self.yt_store.history.len());
+                } else {
+                    self.screen = Screen::YtList { kind, sel, msg };
+                }
+            }
             Screen::ManualForm { mut title, mut path, mut banner, mut focus, mut error } => {
                 let mut go_back = false;
                 match k {
@@ -4391,6 +4709,10 @@ impl App {
                             self.say("Settings.");
                             self.screen = Screen::Settings { cat: 2, sel: 3 };
                         }
+                        InputAct::YtdlpPath => {
+                            self.say("Settings.");
+                            self.screen = Screen::Settings { cat: 6, sel: 4 };
+                        }
                         InputAct::AccountUsername | InputAct::AccountPassword => {
                             self.screen = Screen::AccountSettings { sel: 0 };
                         }
@@ -5032,6 +5354,49 @@ impl App {
                         self.say(&msg);
                     }
                 },
+                BgMsg::YtSearch { query, items, error } => {
+                    let mut speak = String::new();
+                    let mut failed = false;
+                    if let Screen::YtSearch { query: q, items: cur, sel, loading, error: e, .. } = &mut self.screen {
+                        if *q == query {
+                            *cur = items;
+                            *loading = false;
+                            *e = error.clone();
+                            *sel = 0;
+                            if error.is_empty() {
+                                if let Some(v) = cur.first() {
+                                    speak = format!("{} videos found for {}. First: {}. Press Down to see the results, Enter to play, F to add to favorites, R to search again.", cur.len(), query, v.title);
+                                }
+                            } else {
+                                speak = format!("YouTube search failed. {}", error);
+                                failed = true;
+                            }
+                        }
+                    }
+                    if failed {
+                        self.sfx(SfxKind::Error);
+                        self.toast_msg(&speak);
+                    }
+                    if !speak.is_empty() {
+                        self.say(&speak);
+                    }
+                }
+                BgMsg::YtProgress { id: _, percent } => {
+                    let title = if self.yt_title.is_empty() { "video".to_string() } else { self.yt_title.clone() };
+                    self.toast_msg(&format!("Getting {}: {:.0}%", title, percent));
+                }
+                BgMsg::YtDone { id: _, title, result } => match result {
+                    Ok(path) => {
+                        self.yt_title = title;
+                        self.sfx(SfxKind::Notify);
+                        self.yt_start_player(&path);
+                    }
+                    Err(e) => {
+                        self.sfx(SfxKind::Error);
+                        self.toast_msg(&e);
+                        self.say(&e);
+                    }
+                },
             }
         }
         if self.tick % 15 == 0 {
@@ -5040,8 +5405,100 @@ impl App {
         if self.tick % 60 == 0 && matches!(self.screen, Screen::Chat { loading: false, .. }) {
             self.refresh_chat();
         }
+        // The video window was closed: turn the console music back on.
+        if let Some(child) = &mut self.yt_child {
+            if let Ok(Some(_)) = child.try_wait() {
+                self.yt_child = None;
+                self.apply_audio_settings();
+                self.say("Video finished.");
+                self.toast_msg("Video finished.");
+            }
+        }
         if self.tick > self.toast_until {
             self.toast.clear();
+        }
+    }
+
+    fn yt_say_item(&self, items: &[YtVideo], sel: usize) {
+        if let Some(v) = items.get(sel) {
+            let mut s = format!("{} of {}. {}", sel + 1, items.len(), v.title);
+            if !v.channel.is_empty() {
+                s.push_str(&format!(" By {}.", v.channel));
+            }
+            let dur = youtube::format_duration(v.duration);
+            if !dur.is_empty() {
+                s.push_str(&format!(" Length {}.", dur));
+            }
+            let views = youtube::format_views(v.views);
+            if !views.is_empty() {
+                s.push_str(&format!(" {}.", views));
+            }
+            self.say(&s);
+        }
+    }
+
+    fn yt_home_say(&self, sel: usize, favs: usize, hist: usize) {
+        let s = match sel {
+            0 => "Search YouTube. Find videos to watch.".to_string(),
+            1 => format!("Favorites. {} videos.", favs),
+            2 => format!("History. {} videos.", hist),
+            _ => "Back to home.".to_string(),
+        };
+        self.say(&s);
+    }
+
+    /// Play a YouTube video: use the saved copy when there is one, else download it with yt-dlp.
+    fn yt_play(&mut self, v: YtVideo) {
+        self.yt_store.add_history(&v);
+        self.yt_store.save(&self.root);
+        let cache = youtube::video_path(&self.root, &v.id);
+        if cache.is_file() && fs::metadata(&cache).map(|m| m.len() > 10_000).unwrap_or(false) {
+            self.yt_title = v.title.clone();
+            self.toast_msg(&format!("Playing {}.", v.title));
+            self.yt_start_player(&cache);
+            return;
+        }
+        let Some(ytdlp) = youtube::find_ytdlp(&self.cfg.ytdlp_path) else {
+            let m = "yt-dlp was not found. Install yt-dlp (for example: scoop install yt-dlp), or set its path in Settings, Advanced, yt-dlp path.";
+            self.sfx(SfxKind::Error);
+            self.toast_msg(m);
+            self.say(m);
+            return;
+        };
+        self.yt_title = v.title.clone();
+        let m = format!("Getting video: {}. Please wait.", v.title);
+        self.sfx(SfxKind::Notify);
+        self.toast_msg(&m);
+        self.say(&m);
+        let tx = self.tx.clone();
+        let root = self.root.clone();
+        let (id, title, url) = (v.id.clone(), v.title.clone(), v.url.clone());
+        std::thread::spawn(move || {
+            let dest = youtube::video_path(&root, &id);
+            let r = youtube::download(&ytdlp, &url, &dest, &id, &title, &tx);
+            let _ = tx.send(BgMsg::YtDone { id, title, result: r });
+        });
+    }
+
+    fn yt_start_player(&mut self, path: &Path) {
+        let ffplay = youtube::find_ffplay();
+        match youtube::play(path, ffplay.as_deref()) {
+            Ok(Some(child)) => {
+                // Pause the console music while the video plays.
+                self.audio.music = false;
+                self.yt_child = Some(child);
+                self.say(&format!("Playing {}. Close the video window when you are done.", self.yt_title));
+                self.toast_msg(&format!("Playing {}", self.yt_title));
+            }
+            Ok(None) => {
+                self.say(&format!("Opened {} in your video player.", self.yt_title));
+                self.toast_msg(&format!("Opened {}", self.yt_title));
+            }
+            Err(e) => {
+                self.sfx(SfxKind::Error);
+                self.toast_msg(&e);
+                self.say(&e);
+            }
         }
     }
 
@@ -5060,6 +5517,10 @@ impl App {
             root: &self.root,
             chat: &self.chat_msgs,
             friends: &self.friends,
+            yt_favorites: self.yt_store.favorites.len(),
+            yt_history: self.yt_store.history.len(),
+            yt_favorites_list: &self.yt_store.favorites,
+            yt_history_list: &self.yt_store.history,
         };
         ui::draw_screen(&mut self.canvas, &mut self.text, &ctx, &self.screen);
     }
@@ -5163,8 +5624,8 @@ pub(crate) fn lerp_shade(color: u32, t: f32) -> u32 {
 
 pub(crate) fn home_items_for_draw(ctx: &ui::DrawCtx) -> Vec<HomeItem> {
     let mode = ctx.mode.unwrap_or(Mode::ThreeDs);
-    let apps = [HomeApp::EShop, HomeApp::Weather, HomeApp::MiiMaker, HomeApp::Profiles, HomeApp::ActivityLog, HomeApp::Notifications, HomeApp::Downloads, HomeApp::Settings];
-    let info: [(&str, &str, u32); 8] = match mode {
+    let apps = [HomeApp::EShop, HomeApp::Weather, HomeApp::MiiMaker, HomeApp::Profiles, HomeApp::ActivityLog, HomeApp::Notifications, HomeApp::Downloads, HomeApp::Settings, HomeApp::YouTube];
+    let info: [(&str, &str, u32); 9] = match mode {
         Mode::ThreeDs => [
             ("eShop", "Search Steam, Epic Games and itch.io. Add games and watch downloads.", rgb(240, 145, 0)),
             ("Weather", "Show the weather for your city.", rgb(0, 145, 210)),
@@ -5174,6 +5635,7 @@ pub(crate) fn home_items_for_draw(ctx: &ui::DrawCtx) -> Vec<HomeItem> {
             ("Notifications", "Read your messages and alerts.", rgb(90, 170, 90)),
             ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
             ("System Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
+            ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
         ],
         Mode::Wii => [
             ("Wii Shop Channel", "Search Steam, Epic Games and itch.io. Add games and watch downloads.", rgb(240, 145, 0)),
@@ -5184,6 +5646,7 @@ pub(crate) fn home_items_for_draw(ctx: &ui::DrawCtx) -> Vec<HomeItem> {
             ("Messages", "Message Board. Read your messages and alerts.", rgb(80, 170, 160)),
             ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
             ("Wii Options", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(115, 130, 150)),
+            ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
         ],
         Mode::WiiU => [
             ("eShop", "Search Steam, Epic Games and itch.io. Add games and watch downloads.", rgb(240, 145, 0)),
@@ -5194,6 +5657,7 @@ pub(crate) fn home_items_for_draw(ctx: &ui::DrawCtx) -> Vec<HomeItem> {
             ("Notifications", "Read your messages and alerts.", rgb(90, 170, 90)),
             ("Downloads", "See download progress for Steam, Epic and itch.io games.", rgb(70, 120, 220)),
             ("System Settings", "Change sound, theme, banners, API keys, setup, and reset data.", rgb(130, 130, 145)),
+            ("YouTube", "Search YouTube and watch videos. Keep favorites and history.", rgb(255, 0, 0)),
         ],
     };
     let mut items: Vec<HomeItem> = Vec::new();
@@ -5426,6 +5890,34 @@ fn selftest() -> i32 {
         update::is_newer("0.2.0", "0.1.0") && update::is_newer("v1.0.0", "0.9.9") && !update::is_newer("0.1.0", "0.1.0") && !update::is_newer("0.1.0", "0.2.0") && update::is_newer("1.0.1", "1.0.0-beta"),
         &format!("current {}", update::CURRENT),
     );
+    let yt_json = r#"{"entries":[{"id":"abc","title":"Test Video","channel":"Chan","duration":125,"view_count":15200,"url":"https://www.youtube.com/watch?v=abc"},{"id":"def","title":"Live","uploader":"U","duration":null,"view_count":null,"webpage_url":"https://www.youtube.com/watch?v=def"}]}"#;
+    let ytv = youtube::parse_search_json(yt_json);
+    check(
+        "youtube search json",
+        ytv.len() == 2 && ytv[0].title == "Test Video" && ytv[0].channel == "Chan" && ytv[0].duration == 125 && ytv[1].url.contains("v=def") && ytv[1].channel == "U",
+        &format!("{} videos", ytv.len()),
+    );
+    check(
+        "youtube text format",
+        youtube::format_duration(125) == "2:05" && youtube::format_duration(3725) == "1:02:05" && youtube::format_views(15200) == "15.2K views" && youtube::format_views(2500000) == "2.5M views",
+        "",
+    );
+    let mut ys = youtube::YtStore::default();
+    if ytv.len() == 2 {
+        ys.add_history(&ytv[0]);
+        ys.add_history(&ytv[1]);
+        ys.add_history(&ytv[0]);
+    }
+    let fav_on = ys.toggle_favorite(&ytv[0]);
+    let fav_off = ys.toggle_favorite(&ytv[0]);
+    check(
+        "youtube history and favorites",
+        ys.history.len() == 2 && ys.history[0].id == "abc" && fav_on && !fav_off && ys.favorites.is_empty(),
+        "",
+    );
+    let ytdlp_ok = youtube::find_ytdlp("").is_some();
+    let ffplay_ok = youtube::find_ffplay().is_some();
+    check("youtube tools", ytdlp_ok && ffplay_ok, &format!("yt-dlp: {}, ffplay: {}", ytdlp_ok, ffplay_ok));
     let iscr = update::install_script(Path::new("C:/Temp/new.exe"), Path::new("C:/Apps/cwinsole.exe"));
     let iscr_ok = iscr.as_ref().map(|p| fs::read_to_string(p).map(|t| t.contains("copy /Y") && t.contains("new.exe") && t.contains("cwinsole.exe") && t.contains("start")).unwrap_or(false)).unwrap_or(false);
     if let Ok(p) = iscr {
@@ -5507,6 +5999,9 @@ fn preview() -> i32 {
             ("channellaunch", Screen::ChannelLaunch { sel: 0, button: 0 }),
             ("internet", Screen::InternetSettings { sel: 0, adapters: Vec::new(), msg: "Up and Down choose an adapter. Enter turns it on or off.".into() }),
             ("account", Screen::AccountSettings { sel: 0 }),
+            ("youtube", Screen::YtHome { sel: 0 }),
+            ("ytsearch", Screen::YtSearch { query: "lofi beats".into(), items: vec![YtVideo { id: "inmtIsvuLQ0".into(), title: "cozy winter music - lofi beats to study".into(), channel: "Lofi Girl".into(), duration: 3948, views: 949846, url: "https://www.youtube.com/watch?v=inmtIsvuLQ0".into(), description: String::new() }, YtVideo { id: "abc".into(), title: "Second video".into(), channel: "Some Channel".into(), duration: 185, views: 15200, url: "https://www.youtube.com/watch?v=abc".into(), description: String::new() }], sel: 0, focus: 1, loading: false, error: String::new() }),
+            ("ytlist", Screen::YtList { kind: 0, sel: 0, msg: String::new() }),
         ];
         for (name, sc) in shots {
             app.screen = sc;
@@ -5534,12 +6029,18 @@ fn root_score(dir: &Path) -> u8 {
 /// It starts with the current folder, then checks the folder of the exe and its parent folders.
 /// This makes the app work when you start the exe directly from `target\\release`.
 fn find_root_from(cwd: &Path, exe: &Path) -> PathBuf {
-    let mut best = cwd.to_path_buf();
-    let mut best_score = root_score(cwd);
+    let exe_dir = exe.parent().unwrap_or(cwd);
+    // Start with the folder of the exe (not the start folder), so a copied exe keeps its
+    // data next to itself. A shortcut with another start folder still finds the exe folder.
+    let mut best = exe_dir.to_path_buf();
+    let mut best_score = root_score(&best);
+    if root_score(cwd) > best_score {
+        best = cwd.to_path_buf();
+        best_score = root_score(cwd);
+    }
     if best_score >= 3 {
         return best;
     }
-    let exe_dir = exe.parent().unwrap_or(cwd);
     let mut cands: Vec<PathBuf> = Vec::new();
     for anc in exe_dir.ancestors().take(7) {
         cands.push(anc.to_path_buf());
@@ -5566,6 +6067,19 @@ fn main() {
         let _ = std::env::set_current_dir(&root);
     }
 
+    // Print where the app found its files and why sound or speech may not work.
+    if std::env::args().any(|a| a == "--checkenv") {
+        let app = App::new(root.clone());
+        println!("start folder: {}", cwd.display());
+        println!("exe: {}", exe.display());
+        println!("project folder: {}", root.display());
+        println!("audio: {}", if app.audio.available() { "available".to_string() } else { format!("not available ({})", app.audio.err) });
+        println!("nvda dll: {}", if app.nvda.dll.is_empty() { "not found".to_string() } else { app.nvda.dll.clone() });
+        println!("nvda running: {}", app.nvda.is_running());
+        println!("3DS music tracks: {}", crate::sfx::build_playlists(&root, Mode::ThreeDs).0.len());
+        println!("assets folder: {}", if root.join("assets").is_dir() { "found" } else { "not found (no music; sound effects use built-in sounds)" });
+        return;
+    }
     if std::env::args().any(|a| a == "--flowtest") {
         std::process::exit(flowtest::run());
     }
@@ -5585,6 +6099,9 @@ fn main() {
     }
     if !app.audio.available() {
         warn.push("No sound: no audio output device found.");
+    }
+    if !app.root.join("assets").is_dir() {
+        warn.push("No music: the assets folder is not next to cwinsole.exe. Speech and sound effects still work.");
     }
     if !warn.is_empty() {
         let m = warn.join(" ");
